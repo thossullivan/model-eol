@@ -79,10 +79,30 @@ with the committed ones.
 A run that holds back a source writes a pending receipt only when it opened a
 refresh PR, and the receipt lists the held-back sources in `held_back`. A run
 that holds back a source and changes nothing writes no receipt, because a clean
-receipt would claim that every source was read. Because a run that held back a
-source fails, the Pages site doesn't advance `last_checked` from it, even after
-its PR is merged; the site catches up at the next run that reads every source.
-The npm package picks up the merged feeds as usual.
+receipt would claim that every source was read.
+
+A run whose only problem was held-back sources also uploads a small
+`feed-refresh-outcome` artifact: the run ID, its commit, whether it changed
+feeds, and the held-back source names. The run writes it only after every
+earlier step has passed, just before the step that fails the run on purpose.
+It is how the Pages workflow tells such a run apart from any other failed run.
+
+The Pages site follows partial refreshes. When a partial refresh PR is merged,
+the push to `main` publishes the merged feeds from that run's receipt, so the
+site moves forward together with the npm package. The site's `health.json`
+then lists the held-back sources in `held_back` (see
+[The public site](#the-public-site)). A held-back run that changed nothing has
+no receipt; the Pages workflow steps over it, using its outcome artifact as
+proof, and keeps looking at older runs for the receipt that matches `main`.
+Every other failed or cancelled refresh run still stops publication, as does a
+newer run that is still in progress, until a later run succeeds. That includes
+a run that failed only because a source changed state between the check and
+the regeneration (below), since it records no outcome artifact.
+
+A run also fails when a source gives a different result at the check and at
+the regeneration that follows it, in either direction. The PR is still opened,
+its diff comes from the regeneration, so it shows everything the PR changes,
+and the PR body and the failure issue name the sources that changed state.
 
 Both workflows sign in to Azure with OpenID Connect (`azure/login`, pinned to
 the v3.1.0 commit, using the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
@@ -162,7 +182,8 @@ file with a healthy one, for example a held-back publisher whose models get new
 Vertex AI dates, so `generated` can move forward while some entries in the file
 still carry what an earlier run read. The refresh PR and the receipt's
 `held_back` say which sources those were. `last_checked` on the public site
-shows when every source was last read. The refresh never
+shows when the published refresh run read its sources; the sources in its
+`held_back` were not read then. The refresh never
 drops a model that is in a committed feed; a parser change that would do so
 stops the run.
 
@@ -223,3 +244,36 @@ Publication is gated. Each live refresh writes a
 Pages workflow publishes only when a receipt matches the feeds on `main`
 byte for byte, and afterwards it fetches every deployed file and compares it
 with what it meant to publish.
+
+A push to `main` or a manual run looks for that receipt in the feed-refresh
+runs on `main`, newest first
+([`scripts/resolve-refresh-receipt.mjs`](../scripts/resolve-refresh-receipt.mjs)):
+
+- A successful run: its receipt must exist and match `main`, or publication
+  stops.
+- A failed run with a valid `feed-refresh-outcome` artifact that says it
+  changed feeds: its receipt must exist, be pending, list the same held-back
+  sources, name that run and its commit, and match `main`, or publication
+  stops.
+- A failed run with a valid outcome artifact that says it changed nothing: it
+  must have no receipt. The search steps over it to the next older run.
+- Any other run (failed without a valid outcome artifact, cancelled, timed
+  out, or still running) stops publication.
+
+An outcome artifact is valid only if it is one file, `feed-refresh-outcome.json`,
+of at most 16 KiB, of UTF-8 JSON with no repeated keys, with exactly the
+fields `schema` (`model-eol/feed-refresh-outcome@0.1`), `run_id` and
+`refresh_commit` (both matching the run), `status` (`held-back`), `changed`
+(a boolean), and `held_back` (distinct source names, at least one). The Pages
+workflow also runs when a refresh run finishes, but only for a successful one;
+a partial refresh reaches the site through this search once its PR is merged.
+
+`health.json` describes the published receipt:
+
+| Field | Meaning |
+|---|---|
+| `last_checked` | When that refresh run checked its sources. |
+| `held_back` | The sources that run held back, as a list of names; empty when it read every source. Their entries in the published feeds come from an earlier run, so `last_checked` doesn't apply to them. |
+| `refresh_run`, `refresh_commit` | The refresh run and the commit it checked. |
+| `published_commit` | The commit of `main` that was published. |
+| `feeds` | Each feed's publisher, `generated` time, URL, and SHA-256. |

@@ -9,6 +9,8 @@ on:
       - 'scripts/build-public-site.mjs'
       - 'scripts/feed-changelog.mjs'
       - 'scripts/feed-refresh-receipt.mjs'
+      - 'scripts/feed-refresh-marker.mjs'
+      - 'scripts/resolve-refresh-receipt.mjs'
       - 'scripts/verify-public-site.mjs'
       - 'lib/cli.mjs'
       - 'lib/receipts.mjs'
@@ -100,6 +102,7 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
+      # A failed refresh run counts only with a valid held-back outcome marker; see scripts/resolve-refresh-receipt.mjs.
       - name: Resolve newest receipt matching main feeds
         if: github.event_name != 'workflow_run'
         env:
@@ -107,66 +110,17 @@ jobs:
         run: |
           set -euo pipefail
           candidate_root="$RUNNER_TEMP/model-eol-refresh-receipts"
-          mkdir -p "$candidate_root" _refresh-receipt
-          found=false
-          runs_file="$candidate_root/successful-runs.tsv"
+          mkdir -p "$candidate_root"
           gh run list \
             --workflow feed-refresh.yml \
             --branch main \
             --limit 100 \
-            --json databaseId,headSha,url,status,conclusion \
-            --jq '.[] | [.databaseId, .headSha, .url, .status, .conclusion] | @tsv' > "$runs_file"
-          while IFS=$'\t' read -r run_id refresh_sha run_url run_status run_conclusion; do
-            [ -n "$run_id" ] || continue
-            if ! git cat-file -e "$refresh_sha^{commit}" 2>/dev/null; then
-              echo "refresh run $run_id names unavailable commit $refresh_sha; refusing receipt fallback" >&2
-              exit 1
-            fi
-            if ! git cat-file -e "$refresh_sha:scripts/feed-refresh-receipt.mjs" 2>/dev/null; then
-              continue
-            fi
-            if [ "$run_status" != completed ] || [ "$run_conclusion" != success ]; then
-              echo "newest receipt-era refresh run $run_id is $run_status/$run_conclusion; refusing fallback until a newer refresh succeeds" >&2
-              exit 1
-            fi
-            candidate="$candidate_root/$run_id"
-            mkdir -p "$candidate"
-            if ! gh run download "$run_id" --name feed-refresh-receipt --dir "$candidate" >/dev/null 2>&1; then
-              echo "successful receipt-era refresh run $run_id has no downloadable receipt; refusing fallback" >&2
-              exit 1
-            fi
-            set +e
-            node scripts/feed-refresh-receipt.mjs verify \
-              --repo-dir . \
-              --receipt "$candidate/feed-refresh-receipt.json" \
-              --expected-run-url "$run_url" \
-              --expected-refresh-sha "$refresh_sha" \
-              --require-match
-            receipt_status=$?
-            set -e
-            if [ "$receipt_status" -eq 0 ]; then
-              cp "$candidate/feed-refresh-receipt.json" _refresh-receipt/feed-refresh-receipt.json
-              found=true
-              break
-            fi
-            if [ "$receipt_status" -eq 3 ]; then
-              state=$(node -e "const r=require(process.argv[1]); process.stdout.write(r.state)" "$candidate/feed-refresh-receipt.json")
-              if [ "$state" = 'pending' ]; then
-                echo "newest receipt-era run $run_id has pending feed changes that are not on main; refusing stale receipt fallback" >&2
-              else
-                echo "newest receipt-era run $run_id verified different feeds; refusing stale receipt fallback until feed-refresh runs again" >&2
-              fi
-              exit 1
-            fi
-            if [ "$receipt_status" -ne 3 ]; then
-              echo "invalid feed refresh receipt from run $run_id" >&2
-              exit "$receipt_status"
-            fi
-          done < "$runs_file"
-          if [ "$found" != true ]; then
-            echo 'no successful feed-refresh receipt matches every feed currently on main' >&2
-            exit 1
-          fi
+            --json databaseId,headSha,url,status,conclusion > "$candidate_root/runs.json"
+          node scripts/resolve-refresh-receipt.mjs \
+            --runs-file "$candidate_root/runs.json" \
+            --repo-dir . \
+            --work-dir "$candidate_root" \
+            --out _refresh-receipt/feed-refresh-receipt.json
 
       - name: Verify selected receipt against the published inputs
         if: github.event_name != 'workflow_run' || steps.current.outputs.current == 'true'
