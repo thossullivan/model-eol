@@ -967,12 +967,15 @@ Page rules:
 - Wording that only ever qualifies a date or value ("no earlier than",
   "earliest", "or later", "not before", "at least", "until further notice",
   "subject to change", "may change", "tentative", "approximate", "estimate",
-  "expected to", "to be announced", "TBD", "retires later", "provisional",
-  "projected", "not final", "unconfirmed", "best effort", "on or about",
-  "targeting") counts in any sentence. Words with common other senses
-  ("starting", "begin", "roll out", "phased", "planned", "target", "around",
-  "earlier", "within a few", "gradually", "staggered", "proposed", "pending",
-  "draft") count only in a sentence about timing or in
+  "expected to", "to be announced", "TBD", "retires later", "on or about",
+  "targeting") counts in any sentence. So does a word that judges a date when
+  it is attached to a date noun: "dates are provisional", "the schedule is a
+  draft", "projected retirement", "timing varies by region", but not
+  "preliminary evaluations" or "availability varies by region". Phrases such
+  as "may happen earlier" or "retires around" count; "as noted earlier" does
+  not. Words with common other senses ("starting", "begin", "roll out",
+  "phased", "planned", "target", "gradually", "staggered", "within a few
+  weeks of the listed date") count only in a sentence about timing or in
   the sentence just before or after one, so "consider these starting points"
   for a replacement doesn't stop the run. A sentence is about timing when it
   has a year, a month name, or a word such as retire, deprecate, end of life,
@@ -980,8 +983,8 @@ Page rules:
   cutoff, lifecycle, until, upgrade, date, schedule, timing, window, day,
   month, year, table, column, entries, or values. "Listed" is not one,
   because the page writes "the listed replacement". A model version written as
-  `gpt-5.4 (2026-03-05)` is a name, not a time, but `Q3 (...)` and
-  `FY27 (...)` are times. Sentences end at `.`, `!`, or
+  `gpt-5.4 (2026-03-05)` is a name, not a time, but `Q3 (...)`,
+  `FY27 (...)`, and `FY-27 (...)` are times. Sentences end at `.`, `!`, or
   `?` followed by a space and a capital letter, but not after an abbreviation
   (`e.g.`, `U.S.`, `Sept.`), so a footnote marker, a lowercase word, or a list
   item without a full stop joins the text around it. The paragraph of a

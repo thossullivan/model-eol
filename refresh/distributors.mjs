@@ -969,6 +969,8 @@ function azureIsoDate(value, label) {
 }
 
 const AZURE_MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?`
+const AZURE_DATE_NOUN = String.raw`(?:dates?|days?|schedules?|timelines?|timing|retirements?|deadlines?)`
+const AZURE_DATE_QUALIFIER = String.raw`(?:provisional|preliminary|projected|anticipated|indicative(?!\s+of\b)|unconfirmed|proposed|forecasts?|drafts?|pending|not\s+(?:yet\s+)?(?:final|confirmed|fixed)|best[\s-]+effort)\b`
 const AZURE_UNAMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\b(?:no|not)\s+(?:earlier|sooner|later)\s+than\b`,
   String.raw`\bearliest\b`,
@@ -988,11 +990,13 @@ const AZURE_UNAMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\btb[acd]\b`,
   String.raw`\bretires?\s+(?:earlier|sooner|later)\b`,
   String.raw`\bapprox\b`,
-  String.raw`\b(?:provisional|preliminary|projected|anticipated|indicative|unconfirmed)\b`,
-  String.raw`\bnot\s+(?:yet\s+)?(?:final|confirmed|fixed)\b`,
-  String.raw`\bbest[\s-]+effort\b`,
-  String.raw`\bon\s+or\s+(?:about|around)\b`,
+  String.raw`\bon\s+or\s+(?:about|around)\b(?!\s+(?:midnight|noon)\b)`,
   String.raw`\btarget(?:s|ed|ing)\b`,
+  String.raw`\b${AZURE_DATE_NOUN}\s+(?:\w+\s+){0,2}${AZURE_DATE_QUALIFIER}`,
+  String.raw`\b${AZURE_DATE_QUALIFIER}\s+(?:\w+\s+)?${AZURE_DATE_NOUN}\b`,
+  String.raw`\b${AZURE_DATE_NOUN}\s+(?:\w+\s+)?var(?:y|ies)\b`,
+  String.raw`\b(?:happen|occur|retire|end|shut\s*down|switch(?:es)?\s+off)(?:s|ing)?\s+(?:\w+\s+){0,2}(?:earlier|sooner|around|roughly)\b`,
+  String.raw`\bis\s+likely\s+(?:on|around|by|in)\b`,
 ].join('|'), 'i')
 const AZURE_AMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\bbegin(?:s|ning)?\b`,
@@ -1001,13 +1005,9 @@ const AZURE_AMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\bphased\b`,
   String.raw`\bplanned\b`,
   String.raw`\btarget\b`,
-  String.raw`\baround\b`,
-  String.raw`\b(?:earlier|sooner)\b`,
   String.raw`\bbefore\s+the\s+(?:\w+\s+)?date\b`,
-  String.raw`\b(?:within|over)\s+(?:a\s+few|several|\d+)\b`,
-  String.raw`\b(?:gradual(?:ly)?|stagger(?:s|ed|ing)?|in\s+waves|proposed|forecasts?|likely|pending|draft|as\s+early\s+as|some\s+time|reserves?\s+the\s+right)\b`,
-  String.raw`\broughly\b`,
-  String.raw`\bvar(?:y|ies)\s+by\b`,
+  String.raw`\b(?:within|over)\s+(?:a\s+few|several|\d+)\s+(?:days?|weeks?|months?)\s+(?:of|after|from)\s+the\s+(?:\w+\s+)?date\b`,
+  String.raw`\b(?:gradual(?:ly)?|stagger(?:s|ed|ing)?|in\s+waves|as\s+early\s+as(?!\s+possible\b)|some\s+time|reserves?\s+the\s+right)\b`,
 ].join('|'), 'i')
 const AZURE_FORMAT_CHARACTERS = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 const AZURE_BLOCK_TAG = /<\/?(?:p|div|br|li|ul|ol|tr|td|th|h[1-6]|table|blockquote|section)\b[^>]*>/gi
@@ -1075,7 +1075,7 @@ function azureSentences(text) {
 }
 
 // A version label such as "gpt-5.4 (2026-03-05)" names a model, not a time.
-const AZURE_VERSION_LABEL = /\b(?!(?:[qh]\d|[fc]y\d{2,4})\b)[a-z][\w.-]*\d[\w.-]*\s*\((?:19|20)\d{2}-\d{2}-\d{2}\)/gi
+const AZURE_VERSION_LABEL = /\b(?!(?:[qh]\d|[fc]y-?\d{2,4})\b)[a-z][\w.-]*\d[\w.-]*\s*\((?:19|20)\d{2}-\d{2}-\d{2}\)/gi
 const azureTimingSentence = sentence => AZURE_TIMING_PATTERN.test(sentence.replace(AZURE_VERSION_LABEL, ' '))
 
 /** Unambiguous wording counts anywhere; ambiguous words count in a timing sentence or next to one; everySentence counts both anywhere. */
