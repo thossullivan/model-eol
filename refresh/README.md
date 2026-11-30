@@ -150,13 +150,13 @@ working parser for both reads both:
 | Mistral | `models.md` | `models` |
 | Cohere | `deprecations.md` | `deprecations` |
 | Vertex AI | `model-versions.md.txt` | `model-versions` |
+| Azure AI Foundry | `model-retirement-schedule` with `Accept: text/markdown` | `model-retirement-schedule` |
 
-Google, Bedrock, and Azure read only their Markdown copy. Google's HTML page
-is a script shell with no tables. Bedrock has no HTML parser, and its model
-cards would double the number of fetches. Azure's HTML parser reads the live
-page with the same records as the Markdown copy, but on the day the fallback
-was added both copies failed the same footnote check, so it isn't wired yet;
-add it to `DISTRIBUTOR_PAGE_PARSERS` with a `pageUrl` once both parse.
+Google and Bedrock read only their Markdown copy. Google's HTML page is a
+script shell with no tables. Bedrock has no HTML parser, and its model cards
+would double the number of fetches. Azure serves both copies from one URL and
+returns Markdown only for `Accept: text/markdown`, so its page fetch sends no
+such header.
 
 - Both are fetched, one extra request per source. Anthropic's model pages and
   the Bedrock cards are read once, as before.

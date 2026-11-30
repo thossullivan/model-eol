@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import strictAssert from 'node:assert/strict'
 import { renderSemanticDiff } from '../diff.mjs'
-import { DISTRIBUTORS, VERTEX_MODEL_VERSIONS_MARKDOWN_URL, VERTEX_MODEL_VERSIONS_URL, loadDistributorSource } from '../distributors.mjs'
+import { AZURE_MODEL_RETIREMENT_SCHEDULE_URL, DISTRIBUTORS, VERTEX_MODEL_VERSIONS_MARKDOWN_URL, VERTEX_MODEL_VERSIONS_URL, loadDistributorSource } from '../distributors.mjs'
 import { PROVIDERS, loadProviderSources, parseCohereDeprecationsMarkdown, parseMistralDeprecationsHtml } from '../providers.mjs'
 import { readPageSource, representationConflictSummary, representationDifferences } from '../representations.mjs'
 
@@ -176,7 +176,7 @@ await test('Cohere pages that disagree on a date report a conflict, keep the Mar
   strictAssert.deepEqual(agreeing.sourceConflicts, [])
 })
 
-await test('Vertex falls back to its HTML page, conflicts on disagreement, and Bedrock and Azure fetch no extra page', async () => {
+await test('Vertex falls back to its HTML page, conflicts on disagreement, and Bedrock fetches no extra page', async () => {
   const vertexFetch = (markdown, page) => async url => new Response(String(url) === VERTEX_MODEL_VERSIONS_URL ? page : markdown)
   const fallback = await loadDistributorSource('vertex-ai', { env: {}, notice: () => {}, fetchImpl: vertexFetch('# Model versions\n\nNo tables today.\n', vertexPage) })
   strictAssert.ok(fallback.records.length > 0)
@@ -188,8 +188,29 @@ await test('Vertex falls back to its HTML page, conflicts on disagreement, and B
   strictAssert.equal(DISTRIBUTORS['vertex-ai'].pageUrl, VERTEX_MODEL_VERSIONS_URL)
   strictAssert.notEqual(DISTRIBUTORS['vertex-ai'].sourceFetchUrl, VERTEX_MODEL_VERSIONS_URL)
   strictAssert.equal(VERTEX_MODEL_VERSIONS_MARKDOWN_URL, DISTRIBUTORS['vertex-ai'].sourceFetchUrl)
-  for (const name of ['aws-bedrock', 'azure-ai-foundry']) strictAssert.equal(DISTRIBUTORS[name].pageUrl, undefined, name)
+  strictAssert.equal(DISTRIBUTORS['aws-bedrock'].pageUrl, undefined)
   strictAssert.equal(PROVIDERS.google.deprecationsPageUrl, undefined)
+})
+
+await test('Azure reads its HTML page without the Markdown Accept header, falls back to it, and conflicts on disagreement', async () => {
+  const now = new Date('2026-11-30T12:00:00Z')
+  const markdown = read('azure-replacement-footnote.md')
+  const page = read('azure-replacement-footnote.html')
+  const azureFetch = (markdownBody, pageBody) => async (url, init = {}) => {
+    strictAssert.equal(String(url), AZURE_MODEL_RETIREMENT_SCHEDULE_URL)
+    return new Response(new Headers(init.headers).get('accept') === 'text/markdown' ? markdownBody : pageBody)
+  }
+  const agreeing = await loadDistributorSource('azure-ai-foundry', { env: strict, now, notice: () => {}, fetchImpl: azureFetch(markdown, page) })
+  strictAssert.ok(agreeing.records.length > 0)
+  strictAssert.deepEqual(agreeing.conflicts.filter(conflict => conflict.via === 'azure-ai-foundry lifecycle'), [])
+  const fallback = await loadDistributorSource('azure-ai-foundry', { env: warn, now, notice: () => {}, fetchImpl: azureFetch('# Model retirement schedule\n\nNo tables today.\n', page) })
+  strictAssert.deepEqual(fallback.records, agreeing.records)
+  strictAssert.deepEqual(fallback.conflicts.filter(conflict => conflict.via === 'azure-ai-foundry lifecycle').map(conflict => conflict.reason), ['fallback'])
+  const moved = page.split('2026-11-17').join('2026-12-17')
+  strictAssert.notEqual(moved, page)
+  const disagreeing = await loadDistributorSource('azure-ai-foundry', { env: warn, now, notice: () => {}, fetchImpl: azureFetch(markdown, moved) })
+  strictAssert.deepEqual(disagreeing.records, agreeing.records)
+  strictAssert.deepEqual(disagreeing.conflicts.filter(conflict => conflict.via === 'azure-ai-foundry lifecycle').map(conflict => conflict.reason), ['disagreement'])
 })
 
 await test('the CLI reports a fallback in the diff, fails it under strict cross-checks, and fails when both break', () => {

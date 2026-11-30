@@ -80,6 +80,8 @@ export const DISTRIBUTORS = {
     sourceUrl: AZURE_MODEL_RETIREMENT_SCHEDULE_URL,
     sourceHeaders: { Accept: 'text/markdown' },
     fixture: 'azure-model-retirement-schedule.md',
+    pageUrl: AZURE_MODEL_RETIREMENT_SCHEDULE_URL,
+    pageFixture: 'azure-model-retirement-schedule-page.html',
   },
 }
 
@@ -1733,6 +1735,7 @@ async function modelsApiCrossCheck(parsed, options, { via, label, unset, credent
 // The HTML page parsers that pass on their live pages; Bedrock has none, and Azure waits until both its copies parse.
 const DISTRIBUTOR_PAGE_PARSERS = {
   'vertex-ai': body => ({ records: parseVertexModelVersionsHtml(body) }),
+  'azure-ai-foundry': (body, options) => parseAzureModelRetirementScheduleHtml(body, { now: options.now ?? new Date() }),
 }
 
 export async function loadDistributorSource(distributor = 'aws-bedrock', options = {}) {
@@ -1758,7 +1761,7 @@ export async function loadDistributorSource(distributor = 'aws-bedrock', options
   const page = pageUrl && {
     url: pageUrl,
     load: async () => options.fixtures ? readFixture(pageUrl, 'page') : fetchBody(pageUrl, distributor, options.fetchImpl),
-    parse: pageParser,
+    parse: body => pageParser(body, options),
   }
   const representations = await readPageSource({ via: `${distributor} lifecycle`, markdown, html: page, env: options.env ?? process.env, notice })
   let parsed = representations.result
