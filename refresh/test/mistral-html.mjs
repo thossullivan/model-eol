@@ -83,7 +83,21 @@ await test('API cell text outside a chip, an invalid chip, a nested chip, or a l
   refuse(`<span data-code-inline="true">${chip('model-a-2501')}</span>`, /nested API id chip/)
   refuse('<code>model-a-2501', /unclosed API id chip/)
   refuse(`${chip('model-latest')}${chip('model-2501')}`, /lists a -latest alias as its model id/)
-  refuse(`${chip('open-model')}${chip('open-model-2407')}`, /open-model lists open-model-2407 after it, so its first id looks like an alias/)
+})
+
+await test('a chip after the model id is accepted only as a -latest alias, the id without a vendor prefix, or the id without its snapshot', () => {
+  const ids = api => parseMistralDeprecationsHtml(withRows([row('Chips', api)])).records.map(record => record.id)
+  strictAssert.deepEqual(ids(`${chip('devstral-2512')}${chip('devstral-latest')}${chip('devstral-medium-latest')}`), ['devstral-2512'])
+  strictAssert.deepEqual(ids(`${chip('labs-devstral-small-2512')}${chip('devstral-small-latest')}`), ['labs-devstral-small-2512'])
+  strictAssert.deepEqual(ids(`${chip('zai-glm-5-2')}${chip('glm-5-2')}`), ['zai-glm-5-2'])
+  strictAssert.deepEqual(ids(`${chip('open-mistral-nemo-2407')}${chip('open-mistral-nemo')}`), ['open-mistral-nemo-2407'])
+  const refuse = (api, pattern) => strictAssert.throws(() => parseMistralDeprecationsHtml(withRows([row('Chips', api)])), pattern)
+  refuse('<code>mistral-small-2501</code><code>mistral-small-2503</code>', /row mistral-small-2501 lists mistral-small-2503, which is not a -latest alias/)
+  refuse('<code>glm-5-2</code><code>zai-glm-5-2</code>', /row glm-5-2 lists zai-glm-5-2, which is not/)
+  refuse('<code>mistral-tiny</code><code>open-mistral-7b</code>', /row mistral-tiny lists open-mistral-7b, which is not/)
+  refuse(`${chip('open-mistral-nemo')}${chip('open-mistral-nemo-2407')}`, /row open-mistral-nemo lists open-mistral-nemo-2407, which is not/)
+  refuse(`${chip('zai-glm-5-2')}${chip('glm-5-2')}${chip('glm-5-3')}`, /lists glm-5-3, which is not/)
+  refuse(`${chip('open-mistral-nemo-2407')}${chip('open-mistral')}`, /lists open-mistral, which is not/)
 })
 
 await test('a changed header, an extra Status column, or a lifecycle table under another heading fails closed', () => {
