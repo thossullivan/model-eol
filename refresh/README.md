@@ -959,15 +959,23 @@ Page rules:
   down from the `##` level. The page intro under the `#` title is not read,
   because it says the Replacement column is "the target for automatic
   upgrades". Rows without a date are not affected.
-- That wording counts only in a sentence about timing, or in the sentence
-  right after one, so "consider these starting points" for a replacement
-  doesn't stop the run. A sentence is about timing when it has a year, a month
-  name, or a word such as retire, deprecate, end of life, EOL, shut down,
-  lifecycle, until, upgrade, date, schedule, day, month, or year. Sentences
-  end at `.`, `!`, or `?` followed by a space and a capital letter, but not
-  after an abbreviation (`e.g.`, `U.S.`, `Sept.`), so a footnote marker, a
-  lowercase word, or a list item without a full stop joins the text around it.
-  The paragraph of a footnote that the date cell cites is checked in full.
+- Wording that only ever qualifies a date or value ("no earlier than",
+  "earliest", "or later", "not before", "at least", "until further notice",
+  "subject to change", "may change", "tentative", "approximate", "estimate",
+  "expected to", "to be announced", "TBD", "retires later") counts in any
+  sentence. Words with common other senses ("starting", "begin", "roll out",
+  "phased", "planned", "target") count only in a sentence about timing or in
+  the sentence just before or after one, so "consider these starting points"
+  for a replacement doesn't stop the run. A sentence is about timing when it
+  has a year, a month name, or a word such as retire, deprecate, end of life,
+  EOL, shut down, wind down, lifecycle, until, upgrade, date, schedule, window,
+  day, month, year, table, column, entries, or values. "Listed" is not one,
+  because the page writes "the listed replacement". A model version written as
+  `gpt-5.4 (2026-03-05)` is a name, not a time. Sentences end at `.`, `!`, or
+  `?` followed by a space and a capital letter, but not after an abbreviation
+  (`e.g.`, `U.S.`, `Sept.`), so a footnote marker, a lowercase word, or a list
+  item without a full stop joins the text around it. The paragraph of a
+  footnote that the date cell cites is checked in full.
 - Footnote markers in the version and lifecycle columns stop the run, and so do
   model-column markers in publisher sections.
 - Fine-tuning tables and other unrelated tables are skipped. Header drift in a
