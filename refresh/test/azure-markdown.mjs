@@ -263,31 +263,71 @@ await test('approximate wording in a sentence about timing still fails, in notes
   strictAssert.throws(() => parseAzureModelRetirementScheduleHtml(`<h3>Azure OpenAI</h3><table><tr><th>Model</th><th>Version</th><th>Lifecycle</th><th>Retirement date</th><th>Replacement</th></tr><tr><td>plain-dated</td><td>2025-04-14</td><td>Deprecated</td><td>2027-04-14</td><td>-</td></tr></table><p>Dates are tentative.</p>`, { now }), notesError)
 })
 
-await test('a sentence right after a timing sentence counts as timing, so "These may change." still fails', () => {
-  for (const note of ['Retirement dates are listed above. These may change.', 'The table lists each retirement. Batch is TBD.', 'Models retire on the listed day. Some offers might slip.']) {
-    strictAssert.match(failure(plainDated + `${note}\n`), notesError, note)
-  }
+const inBothRegions = note => {
+  strictAssert.match(failure(plainDated + `${note}\n`), notesError, `notes: ${note}`)
+  strictAssert.match(failure(`### Azure OpenAI\n\n${note}\n\n${plainDated.replace('### Azure OpenAI\n\n', '')}`), sectionError, `section: ${note}`)
+}
+
+await test('unambiguous approximate wording fails in any sentence, as before the timing filter', () => {
+  for (const note of [
+    'All entries in this table are tentative.',
+    'These values are approximate.',
+    'Values in the table above are estimates and can shift.',
+    'Listed entries are subject to change.',
+    'Note: the table is tentative.',
+    'Everything listed here is tentative. Retirement dates are shown above.',
+    'All entries below are tentative.',
+    'Values in the following table are approximate.',
+    'Batch offers in the U.S. follow. Everything is tentative.',
+    'Pick a replacement model with at least the same context window.',
+    'Global Batch offers stay available for at least 6 more months.',
+    'Some offers are TBD.',
+    'These may change.',
+    'Replacements are expected to ship soon.',
+  ]) inBothRegions(note)
+})
+
+await test('ambiguous words fail in a timing sentence or next to one, before or after it', () => {
+  for (const note of [
+    'Microsoft is targeting these windows.',
+    'The column on the right is planned.',
+    'Shutdown is phased by region.',
+    'Offers wind down in a phased approach.',
+    'Rollout of the retirement is phased.',
+    'Retirement dates are listed above. Rollout is phased.',
+    'Rollout is phased. Retirement dates are listed above.',
+    'The schedule is final. Batch is planned.',
+    'Batch is planned. The schedule is final.',
+    'Starting with Batch, offers follow the values above.',
+  ]) inBothRegions(note)
   strictAssert.equal(parse(plainDated + 'Retirement dates are listed above. Replacements are listed too. Consider these starting points.\n').records[0].shutdown, '2027-04-14')
 })
 
-await test('approximate wording outside timing sentences no longer fails a dated row', () => {
+await test('ambiguous words outside timing sentences do not fail a dated row', () => {
   for (const note of [
     'If the listed replacement isn\'t available, consider these starting points.',
     '^4^ The listed replacement applies where gpt-5.6-sol is available. If it isn\'t, consider these starting points.',
-    'Pick a replacement model with at least the same context window.',
     'Evaluate replacements with your target workload.',
+    'Replacement rollout is phased by deployment type.',
   ]) {
     strictAssert.equal(parse(plainDated + `${note}\n`).records[0].shutdown, '2027-04-14', note)
   }
   strictAssert.equal(parse(`### Azure OpenAI\n\nConsider these starting points when you migrate.\n\n${plainDated.replace('### Azure OpenAI\n\n', '')}`).records[0].shutdown, '2027-04-14')
 })
 
+await test('a version label such as gpt-5.4 (2026-03-05) is not a timing reference, but any other date is', () => {
+  strictAssert.equal(parse(plainDated + 'Consider these starting points. Batch: gpt-5.4 (2026-03-05) or gpt-5.4-mini (2026-03-17).\n').records[0].shutdown, '2027-04-14')
+  for (const note of ['Consider these starting points. Batch offers (2026-03-05) follow.', 'Consider these starting points. Batch follows in Q3 (2027-07-01).', 'Consider these starting points. gpt-5.4 (2026-03-05) retires first.']) {
+    strictAssert.match(failure(plainDated + `${note}\n`), notesError, note)
+  }
+})
+
 await test('the sentence splitter joins when unsure: abbreviations, initials, lowercase starts, markers, and list items without periods', () => {
   for (const note of [
-    'Retirement applies to all offers, e.g. Global Standard. Batch is TBD.',
-    'Retirement applies to all offers, i.e. Global Standard. Batch is TBD.',
-    'Retirement applies to U.S. Regions. Batch is TBD.',
-    'Retirement applies on Sept. Batch offers follow. Others are TBD.',
+    'Retirement applies to all offers, e.g. Global Standard. Batch is planned.',
+    'Retirement applies to all offers, i.e. Global Standard. Batch is planned.',
+    'Retirement applies to U.S. Regions. Batch is planned.',
+    'Retirement applies on Sept. Batch offers follow. Others are planned.',
     'Retirement dates are listed. Replacements are listed too. see these starting points.',
     'Global Standard offers retire. Replacements are listed. ^4^ Consider these starting points.',
     '- Retirement for Batch offers\n- Replacements for Batch offers\n- Starting points vary by offer',

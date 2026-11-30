@@ -964,7 +964,7 @@ function azureIsoDate(value, label) {
 }
 
 const AZURE_MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?`
-const AZURE_FOOTNOTE_PRECISION_PATTERN = new RegExp([
+const AZURE_UNAMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\b(?:no|not)\s+(?:earlier|sooner|later)\s+than\b`,
   String.raw`\bearliest\b`,
   String.raw`\b(?:or|and)\s+(?:later|after|earlier|sooner|before|thereafter)\b`,
@@ -975,19 +975,21 @@ const AZURE_FOOTNOTE_PRECISION_PATTERN = new RegExp([
   String.raw`\buntil\s+further\s+notice\b`,
   String.raw`\bsubject\s+to\s+change\b`,
   String.raw`\b(?:may|might|could|can|will)\s+(?:be\s+)?(?:shift(?:ed)?|slip|change[ds]?|extended|updated|revised|postponed|delayed|moved)\b`,
-  String.raw`\bbegin(?:s|ning)?\b`,
-  String.raw`\bstarting\b`,
-  String.raw`\broll(?:s|ing)?\s+out\b`,
-  String.raw`\bphased\b`,
   String.raw`\btentative`,
   String.raw`\bapproximate`,
   String.raw`\bestimate[ds]?\b`,
   String.raw`\bexpected\s+to\b`,
   String.raw`\b(?:will|to)\s+be\s+(?:announced|determined|confirmed|communicated|decided)\b`,
   String.raw`\btb[acd]\b`,
+  String.raw`\bretires?\s+(?:earlier|sooner|later)\b`,
+].join('|'), 'i')
+const AZURE_AMBIGUOUS_PRECISION_PATTERN = new RegExp([
+  String.raw`\bbegin(?:s|ning)?\b`,
+  String.raw`\bstarting\b`,
+  String.raw`\broll(?:s|ing)?\s+out\b`,
+  String.raw`\bphased\b`,
   String.raw`\bplanned\b`,
   String.raw`\btarget(?:s|ed|ing)?\b`,
-  String.raw`\bretires?\s+(?:earlier|sooner|later)\b`,
 ].join('|'), 'i')
 const AZURE_FORMAT_CHARACTERS = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 const AZURE_BLOCK_TAG = /<\/?(?:p|div|br|li|ul|ol|tr|td|th|h[1-6]|table|blockquote|section)\b[^>]*>/gi
@@ -1032,6 +1034,8 @@ const AZURE_TIMING_PATTERN = new RegExp([
   String.raw`\bno\s+longer\b`,
   String.raw`\bstop(?:s|ped|ping)?\b`,
   String.raw`\bremov(?:e|es|ed|al|ing)\b`,
+  String.raw`\bwind(?:s|ing)?[\s-]+down\b`,
+  String.raw`\b(?:windows?|tables?|columns?|entries|entry|values?)\b`,
 ].join('|'), 'i')
 const AZURE_ABBREVIATIONS = new Set(['approx', 'ca', 'cf', 'dr', 'est', 'etc', 'fig', 'incl', 'mr', 'mrs', 'ms', 'no', 'nos', 'st', 'vs', 'apr', 'aug', 'dec', 'feb', 'jan', 'jul', 'jun', 'mar', 'nov', 'oct', 'sep', 'sept'])
 
@@ -1049,21 +1053,27 @@ function azureSentences(text) {
   return sentences.filter(Boolean)
 }
 
-/** Approximate wording counts in a sentence that refers to timing, or that follows one; everySentence checks all text. */
+// A version label such as "gpt-5.4 (2026-03-05)" names a model, not a time.
+const AZURE_VERSION_LABEL = /\b(?![qh]\d\b)[a-z][\w.-]*\d[\w.-]*\s*\((?:19|20)\d{2}-\d{2}-\d{2}\)/gi
+const azureTimingSentence = sentence => AZURE_TIMING_PATTERN.test(sentence.replace(AZURE_VERSION_LABEL, ' '))
+
+/** Unambiguous wording counts anywhere; ambiguous words count in a timing sentence or next to one; everySentence counts both anywhere. */
 function azurePrecisionPhrase(variants, { everySentence = false } = {}) {
   for (const text of variants) {
-    if (everySentence) {
-      const match = text.match(AZURE_FOOTNOTE_PRECISION_PATTERN)
-      if (match) return match[0]
-      continue
+    const found = []
+    const add = (match, offset = 0) => match && found.push({ phrase: match[0], index: offset + match.index })
+    add(text.match(AZURE_UNAMBIGUOUS_PRECISION_PATTERN))
+    if (everySentence) add(text.match(AZURE_AMBIGUOUS_PRECISION_PATTERN))
+    else {
+      const sentences = azureSentences(text)
+      const timing = sentences.map(azureTimingSentence)
+      let offset = 0
+      for (const [index, sentence] of sentences.entries()) {
+        offset = text.indexOf(sentence, offset)
+        if (timing[index - 1] || timing[index] || timing[index + 1]) add(sentence.match(AZURE_AMBIGUOUS_PRECISION_PATTERN), offset)
+      }
     }
-    const sentences = azureSentences(text)
-    const timing = sentences.map(sentence => AZURE_TIMING_PATTERN.test(sentence))
-    for (const [index, sentence] of sentences.entries()) {
-      if (!timing[index] && !timing[index - 1]) continue
-      const match = sentence.match(AZURE_FOOTNOTE_PRECISION_PATTERN)
-      if (match) return match[0]
-    }
+    if (found.length) return found.sort((left, right) => left.index - right.index)[0].phrase
   }
   return undefined
 }
