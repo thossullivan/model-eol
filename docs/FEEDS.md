@@ -270,8 +270,9 @@ runs on `main`, newest first
 
 An outcome artifact is valid only if it is one file, `feed-refresh-outcome.json`,
 of at most 16 KiB, of UTF-8 JSON with no repeated keys, with exactly the
-fields `schema` (`model-eol/feed-refresh-outcome@0.1`), `run_id` and
-`refresh_commit` (both matching the run), `status` (`held-back`), `changed`
+fields `schema` (`model-eol/feed-refresh-outcome@0.1`), `run_id`,
+`run_attempt`, and `refresh_commit` (all matching the run and its latest
+attempt), `status` (`held-back`), `changed`
 (a boolean), and `held_back` (distinct source names, at least one). The Pages
 workflow also runs when a refresh run finishes, but only for a successful one;
 a partial refresh reaches the site through this search once its PR is merged.

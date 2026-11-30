@@ -62,6 +62,7 @@ export function resolveRefreshReceipt({ runs, repoDir, workDir, io, log = () => 
       refuse(`refresh run ${run.databaseId} names unavailable commit ${sha}; refusing receipt fallback`)
     }
     if (!io.hasReceiptScript(sha)) continue
+    if (typeof run.url !== 'string' || !run.url) refuse(`refresh run ${run.databaseId} has no run URL; refusing receipt fallback`)
     if (run.status === 'completed' && run.conclusion === 'success') return receiptFrom({ run, io, workDir, repoDir })
     if (run.status !== 'completed' || run.conclusion !== 'failure') {
       refuse(`newest receipt-era refresh run ${run.databaseId} is ${run.status}/${run.conclusion}; refusing fallback until a newer refresh succeeds`)
@@ -79,6 +80,9 @@ export function resolveRefreshReceipt({ runs, repoDir, workDir, io, log = () => 
     }
     if (marker.run_id !== String(run.databaseId) || marker.refresh_commit !== sha) {
       refuse(`refresh run ${run.databaseId} has a held-back outcome marker for run ${marker.run_id} at ${marker.refresh_commit}; refusing fallback`)
+    }
+    if (!Number.isSafeInteger(run.attempt) || marker.run_attempt !== String(run.attempt)) {
+      refuse(`refresh run ${run.databaseId} attempt ${run.attempt} failed, but its held-back outcome marker is from attempt ${marker.run_attempt}; refusing fallback`)
     }
     const hasReceipt = io.listArtifacts(run.databaseId).includes(RECEIPT_ARTIFACT)
     if (!marker.changed) {

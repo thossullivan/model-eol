@@ -162,9 +162,10 @@ read; [docs/FEEDS.md](docs/FEEDS.md) has the details.
 
 The Pages site follows partial refreshes too, so it doesn't fall behind npm
 during an outage. A failed refresh run counts for publication only when it
-uploaded a `feed-refresh-outcome` artifact, which the workflow writes only
-after every other step passed, so held-back sources are the only reason the
-run failed. Its receipt then has to match `main` exactly as a successful run's
+uploaded a `feed-refresh-outcome` artifact from its latest attempt. The
+workflow writes it only after every other step of that attempt passed, so
+held-back sources are the only reason the attempt failed. Artifacts outlive a
+re-run, so a marker from an earlier attempt never counts. Its receipt then has to match `main` exactly as a successful run's
 would. A run like that which changed nothing is stepped over, and every other
 failed, cancelled, or unfinished run still stops publication. The site's
 `health.json` lists the held-back sources, because `last_checked` is when the

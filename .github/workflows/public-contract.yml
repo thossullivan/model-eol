@@ -115,7 +115,7 @@ jobs:
             --workflow feed-refresh.yml \
             --branch main \
             --limit 100 \
-            --json databaseId,headSha,url,status,conclusion > "$candidate_root/runs.json"
+            --json databaseId,headSha,url,status,conclusion,attempt > "$candidate_root/runs.json"
           node scripts/resolve-refresh-receipt.mjs \
             --runs-file "$candidate_root/runs.json" \
             --repo-dir . \

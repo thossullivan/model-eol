@@ -508,11 +508,11 @@ test('the held-back step fails the run for a held-back source and for a source t
 
 test('the held-back outcome marker is recorded only when held-back sources are the only reason the run fails', () => {
   const sha = 'b'.repeat(40)
-  const record = env => runStep('feed-refresh.yml', 'Record the held-back outcome', { MATERIAL_CHANGES: 'true', CHECK_PARTIAL: 'false', WRITE_PARTIAL: 'false', DRIFT: 'false', REFRESH_SHA: sha, RUN_ID: '777', ...env }, { 'held-back.json': '[{"source":"mistral","error":"x"},{"source":"aws-bedrock","error":"y"}]\n' })
+  const record = env => runStep('feed-refresh.yml', 'Record the held-back outcome', { MATERIAL_CHANGES: 'true', CHECK_PARTIAL: 'false', WRITE_PARTIAL: 'false', DRIFT: 'false', REFRESH_SHA: sha, RUN_ID: '777', RUN_ATTEMPT: '2', ...env }, { 'held-back.json': '[{"source":"mistral","error":"x"},{"source":"aws-bedrock","error":"y"}]\n' })
   const changed = record({ WRITE_PARTIAL: 'true' })
   strictAssert.equal(changed.status, 0, changed.stderr)
   strictAssert.match(changed.output, /^recorded=true$/m)
-  strictAssert.deepEqual(JSON.parse(changed.read('_refresh-outcome/feed-refresh-outcome.json')), { schema: 'model-eol/feed-refresh-outcome@0.1', run_id: '777', refresh_commit: sha, status: 'held-back', changed: true, held_back: ['mistral', 'aws-bedrock'] })
+  strictAssert.deepEqual(JSON.parse(changed.read('_refresh-outcome/feed-refresh-outcome.json')), { schema: 'model-eol/feed-refresh-outcome@0.1', run_id: '777', run_attempt: '2', refresh_commit: sha, status: 'held-back', changed: true, held_back: ['mistral', 'aws-bedrock'] })
   const unchanged = record({ MATERIAL_CHANGES: 'false', CHECK_PARTIAL: 'true' })
   strictAssert.equal(JSON.parse(unchanged.read('_refresh-outcome/feed-refresh-outcome.json')).changed, false)
   for (const env of [{}, { WRITE_PARTIAL: 'true', DRIFT: 'true' }, { MATERIAL_CHANGES: 'false', CHECK_PARTIAL: 'false', WRITE_PARTIAL: 'true' }, { DRIFT: 'true' }]) {

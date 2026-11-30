@@ -296,7 +296,7 @@ const fallbackTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-receipt-fa
 try {
   const shaFor = id => String(id).padStart(40, 'c')
   const runUrlFor = id => `https://github.com/thossullivan/model-eol/actions/runs/${id}`
-  const run = (id, conclusion, status = 'completed') => ({ databaseId: id, headSha: shaFor(id), url: runUrlFor(id), status, conclusion })
+  const run = (id, conclusion, status = 'completed', attempt = 1) => ({ databaseId: id, headSha: shaFor(id), url: runUrlFor(id), status, conclusion, attempt })
   const otherRepo = path.join(fallbackTemp, 'other-repo')
   fs.cpSync(path.join(root, 'feeds'), path.join(otherRepo, 'feeds'), { recursive: true })
   const firstFeed = fs.readdirSync(path.join(otherRepo, 'feeds')).find(name => name.endsWith('.json'))
@@ -310,7 +310,7 @@ try {
     pendingPrUrl: state === 'pending' ? 'https://github.com/thossullivan/model-eol/pull/160' : null,
     heldBack: heldBack.map(source => ({ source, error: `${source} page changed` })),
   }))
-  const markerFor = (id, changed, heldBack = ['mistral'], extra = {}) => JSON.stringify({ ...createMarker({ runId: id, refreshSha: shaFor(id), changed, heldBack: heldBack.map(source => ({ source, error: 'x' })) }), ...extra })
+  const markerFor = (id, changed, heldBack = ['mistral'], extra = {}) => JSON.stringify({ ...createMarker({ runId: id, runAttempt: 1, refreshSha: shaFor(id), changed, heldBack: heldBack.map(source => ({ source, error: 'x' })) }), ...extra })
   let scenario = 0
   const resolve = (runs, artifacts, { preReceipt = [], missingCommits = [] } = {}) => {
     const workDir = path.join(fallbackTemp, `work-${scenario++}`)
@@ -391,6 +391,9 @@ try {
     ['a string changed flag', JSON.stringify({ ...marker, changed: 'false' })],
     ['a numeric run id', JSON.stringify({ ...marker, run_id: 20 })],
     ['another run id', JSON.stringify({ ...marker, run_id: '21' })],
+    ['a numeric run attempt', JSON.stringify({ ...marker, run_attempt: 1 })],
+    ['a zero run attempt', JSON.stringify({ ...marker, run_attempt: '0' })],
+    ['a missing run attempt', JSON.stringify({ ...marker, run_attempt: undefined })],
     ['another commit', JSON.stringify({ ...marker, refresh_commit: shaFor(21) })],
     ['an uppercase commit', JSON.stringify({ ...marker, refresh_commit: shaFor(20).toUpperCase() })],
     ['another status', JSON.stringify({ ...marker, status: 'clean' })],
@@ -412,7 +415,19 @@ try {
   assert.match(twoFiles.error?.message ?? '', /exactly one regular file/, 'a marker artifact with another file is refused')
   const renamed = resolve([run(20, 'failure'), run(10, 'success')], { 20: { 'feed-refresh-outcome': { 'outcome.json': JSON.stringify(marker) } }, 10: { 'feed-refresh-receipt': receiptArtifact(receiptFor(10)) } })
   assert.match(renamed.error?.message ?? '', /exactly one regular file/, 'a marker artifact under another file name is refused')
-  assert.throws(() => createMarker({ runId: 20, refreshSha: shaFor(20), changed: false, heldBack: [] }), /non-empty/, 'createMarker refuses an empty held-back list')
+  assert.throws(() => createMarker({ runId: 20, runAttempt: 1, refreshSha: shaFor(20), changed: false, heldBack: [] }), /non-empty/, 'createMarker refuses an empty held-back list')
+  const rerunStepOver = resolve([run(20, 'failure', 'completed', 2), run(10, 'success')], { 20: { 'feed-refresh-outcome': markerArtifact(markerFor(20, false)) }, 10: { 'feed-refresh-receipt': receiptArtifact(receiptFor(10)) } })
+  assert.match(rerunStepOver.error?.message ?? '', /attempt 2 failed, but its held-back outcome marker is from attempt 1/, 'a no-change marker left by an earlier attempt does not let a failed re-run be stepped over')
+  const rerunAccept = resolve([run(20, 'failure', 'completed', 2)], { 20: { 'feed-refresh-outcome': markerArtifact(markerFor(20, true)), 'feed-refresh-receipt': receiptArtifact(receiptFor(20, { state: 'pending', heldBack: ['mistral'] })) } })
+  assert.match(rerunAccept.error?.message ?? '', /attempt 2 failed, but its held-back outcome marker is from attempt 1/, 'a held-back receipt left by an earlier attempt is not accepted for a failed re-run')
+  const sameAttempt = resolve([run(20, 'failure', 'completed', 2)], { 20: { 'feed-refresh-outcome': markerArtifact(JSON.stringify({ ...JSON.parse(markerFor(20, true)), run_attempt: '2' })), 'feed-refresh-receipt': receiptArtifact(receiptFor(20, { state: 'pending', heldBack: ['mistral'] })) } })
+  assert.equal(sameAttempt.error, undefined, `a held-back marker from the run's latest attempt is accepted: ${sameAttempt.error?.message}`)
+  const noAttempt = resolve([{ ...run(20, 'failure'), attempt: undefined }], { 20: { 'feed-refresh-outcome': markerArtifact(markerFor(20, true)), 'feed-refresh-receipt': receiptArtifact(receiptFor(20, { state: 'pending', heldBack: ['mistral'] })) } })
+  assert(noAttempt.error instanceof Refusal, 'a failed run listed without its attempt is refused')
+  for (const url of [undefined, null, '']) {
+    const noUrl = resolve([{ ...run(20, 'success'), url }], { 20: { 'feed-refresh-receipt': receiptArtifact(receiptFor(20)) } })
+    assert.match(noUrl.error?.message ?? '', /has no run URL/, `a run listed with url ${JSON.stringify(url)} is refused`)
+  }
 
   const stubRoot = path.join(fallbackTemp, 'stub')
   const stubBin = path.join(fallbackTemp, 'bin')
@@ -435,14 +450,14 @@ try {
     'exit 9',
   ].join('\n'), { mode: 0o755 })
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
-  const cliRun = (id, conclusion) => ({ databaseId: id, headSha: head, url: runUrlFor(id), status: 'completed', conclusion })
+  const cliRun = (id, conclusion) => ({ databaseId: id, headSha: head, url: runUrlFor(id), status: 'completed', conclusion, attempt: 1 })
   const stage = (id, name, file, content) => {
     fs.mkdirSync(path.join(stubRoot, String(id), name), { recursive: true })
     fs.writeFileSync(path.join(stubRoot, String(id), name, file), content)
   }
   const cliReceipt = (id, options) => JSON.stringify(createFeedRefreshReceipt({ repoDir: root, state: options.state, checkedAt: '2026-11-23T05:23:00Z', refreshRunUrl: runUrlFor(id), refreshSha: head, pendingPrUrl: options.state === 'pending' ? 'https://github.com/thossullivan/model-eol/pull/160' : null, heldBack: (options.heldBack ?? []).map(source => ({ source, error: 'x' })) }))
-  stage(42, 'feed-refresh-outcome', 'feed-refresh-outcome.json', JSON.stringify(createMarker({ runId: 42, refreshSha: head, changed: false, heldBack: [{ source: 'mistral' }] })))
-  stage(41, 'feed-refresh-outcome', 'feed-refresh-outcome.json', JSON.stringify(createMarker({ runId: 41, refreshSha: head, changed: true, heldBack: [{ source: 'azure-ai-foundry' }] })))
+  stage(42, 'feed-refresh-outcome', 'feed-refresh-outcome.json', JSON.stringify(createMarker({ runId: 42, runAttempt: 1, refreshSha: head, changed: false, heldBack: [{ source: 'mistral' }] })))
+  stage(41, 'feed-refresh-outcome', 'feed-refresh-outcome.json', JSON.stringify(createMarker({ runId: 41, runAttempt: 1, refreshSha: head, changed: true, heldBack: [{ source: 'azure-ai-foundry' }] })))
   stage(41, 'feed-refresh-receipt', 'feed-refresh-receipt.json', cliReceipt(41, { state: 'pending', heldBack: ['azure-ai-foundry'] }))
   const runsFile = path.join(fallbackTemp, 'runs.json')
   const cli = runs => {

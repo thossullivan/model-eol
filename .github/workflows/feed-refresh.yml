@@ -376,10 +376,11 @@ jobs:
           DRIFT: ${{ steps.written.outputs.drift }}
           REFRESH_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           if [ "$MATERIAL_CHANGES" = true ]; then partial=$WRITE_PARTIAL; else partial=$CHECK_PARTIAL; fi
           if [ "$partial" != true ] || [ "$DRIFT" = true ]; then exit 0; fi
-          node scripts/feed-refresh-marker.mjs create --run-id "$RUN_ID" --refresh-sha "$REFRESH_SHA" \
+          node scripts/feed-refresh-marker.mjs create --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" --refresh-sha "$REFRESH_SHA" \
             --changed "${MATERIAL_CHANGES:-false}" --held-back-file held-back.json \
             --out _refresh-outcome/feed-refresh-outcome.json
           echo "recorded=true" >> "$GITHUB_OUTPUT"

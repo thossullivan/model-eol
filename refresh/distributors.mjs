@@ -987,6 +987,12 @@ const AZURE_UNAMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\b(?:will|to)\s+be\s+(?:announced|determined|confirmed|communicated|decided)\b`,
   String.raw`\btb[acd]\b`,
   String.raw`\bretires?\s+(?:earlier|sooner|later)\b`,
+  String.raw`\bapprox\b`,
+  String.raw`\b(?:provisional|preliminary|projected|anticipated|indicative|unconfirmed)\b`,
+  String.raw`\bnot\s+(?:yet\s+)?(?:final|confirmed|fixed)\b`,
+  String.raw`\bbest[\s-]+effort\b`,
+  String.raw`\bon\s+or\s+(?:about|around)\b`,
+  String.raw`\btarget(?:s|ed|ing)\b`,
 ].join('|'), 'i')
 const AZURE_AMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\bbegin(?:s|ning)?\b`,
@@ -994,7 +1000,14 @@ const AZURE_AMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\broll(?:s|ing)?\s+out\b`,
   String.raw`\bphased\b`,
   String.raw`\bplanned\b`,
-  String.raw`\btarget(?:s|ed|ing)?\b`,
+  String.raw`\btarget\b`,
+  String.raw`\baround\b`,
+  String.raw`\b(?:earlier|sooner)\b`,
+  String.raw`\bbefore\s+the\s+(?:\w+\s+)?date\b`,
+  String.raw`\b(?:within|over)\s+(?:a\s+few|several|\d+)\b`,
+  String.raw`\b(?:gradual(?:ly)?|stagger(?:s|ed|ing)?|in\s+waves|proposed|forecasts?|likely|pending|draft|as\s+early\s+as|some\s+time|reserves?\s+the\s+right)\b`,
+  String.raw`\broughly\b`,
+  String.raw`\bvar(?:y|ies)\s+by\b`,
 ].join('|'), 'i')
 const AZURE_FORMAT_CHARACTERS = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 const AZURE_BLOCK_TAG = /<\/?(?:p|div|br|li|ul|ol|tr|td|th|h[1-6]|table|blockquote|section)\b[^>]*>/gi
@@ -1040,6 +1053,9 @@ const AZURE_TIMING_PATTERN = new RegExp([
   String.raw`\bstop(?:s|ped|ping)?\b`,
   String.raw`\bremov(?:e|es|ed|al|ing)\b`,
   String.raw`\bwind(?:s|ing)?[\s-]+down\b`,
+  String.raw`\btiming\b`,
+  String.raw`\b(?:offboard|withdr[ae]w|decommission|disabl|deactivat|unavailab|cut[\s-]*(?:off|over)\b)`,
+  String.raw`\b(?:switch|turn)(?:s|es|ed|ing)?[\s-]+off\b`,
   String.raw`\b(?:windows?|tables?|columns?|entries|entry|values?)\b`,
 ].join('|'), 'i')
 const AZURE_ABBREVIATIONS = new Set(['approx', 'ca', 'cf', 'dr', 'est', 'etc', 'fig', 'incl', 'mr', 'mrs', 'ms', 'no', 'nos', 'st', 'vs', 'apr', 'aug', 'dec', 'feb', 'jan', 'jul', 'jun', 'mar', 'nov', 'oct', 'sep', 'sept'])
@@ -1059,7 +1075,7 @@ function azureSentences(text) {
 }
 
 // A version label such as "gpt-5.4 (2026-03-05)" names a model, not a time.
-const AZURE_VERSION_LABEL = /\b(?![qh]\d\b)[a-z][\w.-]*\d[\w.-]*\s*\((?:19|20)\d{2}-\d{2}-\d{2}\)/gi
+const AZURE_VERSION_LABEL = /\b(?!(?:[qh]\d|[fc]y\d{2,4})\b)[a-z][\w.-]*\d[\w.-]*\s*\((?:19|20)\d{2}-\d{2}-\d{2}\)/gi
 const azureTimingSentence = sentence => AZURE_TIMING_PATTERN.test(sentence.replace(AZURE_VERSION_LABEL, ' '))
 
 /** Unambiguous wording counts anywhere; ambiguous words count in a timing sentence or next to one; everySentence counts both anywhere. */
