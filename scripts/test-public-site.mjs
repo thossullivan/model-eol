@@ -88,6 +88,20 @@ try {
   assert.equal(pending.changed, true)
   assert.equal(pending.pending, true)
   assert.equal(validateFeedRefreshReceipt(pending, { repoDir: repo }).matches, true)
+  const heldBackReceipt = createFeedRefreshReceipt({
+    repoDir: repo,
+    state: 'pending',
+    checkedAt,
+    refreshRunUrl: refreshRun,
+    refreshSha: sourceSha,
+    pendingPrUrl: 'https://github.com/thossullivan/model-eol/pull/123',
+    heldBack: [{ source: 'azure-ai-foundry', error: 'azure-ai-foundry lifecycle page has no recognised lifecycle table' }],
+  })
+  assert.equal(validateFeedRefreshReceipt(heldBackReceipt, { repoDir: repo, expectedRunUrl: refreshRun, expectedRefreshSha: sourceSha }).matches, true, 'the Pages receipt check accepts a pending receipt with held_back')
+  const heldBackReceiptFile = path.join(temp, 'held-back-receipt.json')
+  fs.writeFileSync(heldBackReceiptFile, `${JSON.stringify(heldBackReceipt, null, 2)}\n`)
+  const heldBackBuild = runBuilder(['--out-dir', path.join(temp, 'held-back-site'), '--receipt', heldBackReceiptFile, '--source-sha', sourceSha])
+  assert.equal(heldBackBuild.status, 0, `the public site builder accepts a receipt with held_back: ${heldBackBuild.stderr}`)
 
   const result = runBuilder([
     '--out-dir', output,

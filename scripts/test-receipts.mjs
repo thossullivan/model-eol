@@ -40,6 +40,7 @@ const schemaErrors = (type, document) => validateJsonSchema(document, catalog.by
 const valid = {
   clean: ['feed-refresh-receipt', createFeedRefreshReceipt({ repoDir: root, state: 'clean', checkedAt: '2026-10-19T05:23:00Z', refreshRunUrl: runUrl, refreshSha: commit })],
   pending: ['feed-refresh-receipt', createFeedRefreshReceipt({ repoDir: root, state: 'pending', checkedAt: '2026-10-19T05:23:00.125Z', refreshRunUrl: runUrl, refreshSha: 'b'.repeat(64), pendingPrUrl: 'https://github.com/thossullivan/model-eol/pull/115' })],
+  'pending held back': ['feed-refresh-receipt', createFeedRefreshReceipt({ repoDir: root, state: 'pending', checkedAt: '2026-10-19T05:23:00Z', refreshRunUrl: runUrl, refreshSha: commit, pendingPrUrl: 'https://github.com/thossullivan/model-eol/pull/116', heldBack: [{ source: 'azure-ai-foundry', error: 'azure-ai-foundry lifecycle page has no recognised lifecycle table' }, { source: 'mistral', error: 'line one\nline two ~~~~' }] })],
   released: ['npm-release-result', createReleaseReceipt({ sourceCommit: commit, version: '0.8.4', releaseCommit: 'c'.repeat(40), registryIntegrity: integrity })],
   'not released': ['npm-release-result', createReleaseReceipt({ sourceCommit: commit })],
   'configured eval': ['eval', {
@@ -78,6 +79,7 @@ assert(valid.clean[1].feeds.length > 0 && valid.clean[1].feeds.every(feed => fee
 const withFeeds = (receipt, feeds) => ({ ...structuredClone(receipt), feeds })
 const clean = () => structuredClone(valid.clean[1])
 const pending = () => structuredClone(valid.pending[1])
+const heldBack = () => structuredClone(valid['pending held back'][1])
 const released = () => structuredClone(valid.released[1])
 const notReleased = () => structuredClone(valid['not released'][1])
 const configured = () => structuredClone(valid['configured eval'][1])
@@ -122,6 +124,15 @@ const invalid = [
     { path: 'feeds/openai.json', sha256: '0'.repeat(64) },
     { path: 'feeds/openai.json', sha256: '1'.repeat(64) },
   ]), false],
+  ['feed-refresh-receipt', 'clean with held_back', set(clean, receipt => { receipt.held_back = heldBack().held_back }), true],
+  ['feed-refresh-receipt', 'empty held_back', set(heldBack, receipt => { receipt.held_back = [] }), true],
+  ['feed-refresh-receipt', 'held_back is not an array', set(heldBack, receipt => { receipt.held_back = { source: 'mistral', error: 'x' } }), true],
+  ['feed-refresh-receipt', 'held_back entry with an extra key', set(heldBack, receipt => { receipt.held_back[0].exit_code = 1 }), true],
+  ['feed-refresh-receipt', 'held_back entry without error', set(heldBack, receipt => { delete receipt.held_back[0].error }), true],
+  ['feed-refresh-receipt', 'held_back entry with an empty error', set(heldBack, receipt => { receipt.held_back[0].error = '' }), true],
+  ['feed-refresh-receipt', 'held_back source with uppercase', set(heldBack, receipt => { receipt.held_back[0].source = 'Mistral' }), true],
+  ['feed-refresh-receipt', 'held_back source with a space', set(heldBack, receipt => { receipt.held_back[0].source = 'aws bedrock' }), true],
+  ['feed-refresh-receipt', 'held_back naming one source twice', set(heldBack, receipt => { receipt.held_back[1].source = receipt.held_back[0].source }), false],
 
   ['npm-release-result', 'non-object result', () => null, true],
   ['npm-release-result', 'unknown key', set(released, receipt => { receipt.extra = true }), true],
@@ -242,9 +253,37 @@ try {
     assert.equal(result.status, 1, `feed-refresh verify exits 1 for ${label}: ${result.stderr}`)
     assert.match(result.stderr, /feed refresh receipt failed/, `feed-refresh verify names the failure for ${label}`)
   }
+  const script = path.join(root, 'scripts', 'feed-refresh-receipt.mjs')
+  const create = (name, extra) => {
+    const out = path.join(cliTemp, `${name}.json`)
+    const result = spawnSync(process.execPath, [script, 'create', '--repo-dir', root, '--out', out, '--checked-at', '2026-10-19T05:23:00Z', '--refresh-run-url', runUrl, '--refresh-sha', commit, ...extra], { encoding: 'utf8' })
+    return { result, out }
+  }
+  const heldBackFile = path.join(cliTemp, 'held-back.json')
+  const emptyHeldBackFile = path.join(cliTemp, 'held-back-empty.json')
+  fs.writeFileSync(heldBackFile, `${JSON.stringify(heldBack().held_back, null, 2)}\n`)
+  fs.writeFileSync(emptyHeldBackFile, '[]\n')
+  const prUrl = ['--state', 'pending', '--pending-pr-url', 'https://github.com/thossullivan/model-eol/pull/116']
+  const withField = create('with-held-back', [...prUrl, '--held-back-file', heldBackFile])
+  assert.equal(withField.result.status, 0, withField.result.stderr)
+  assert.deepEqual(JSON.parse(fs.readFileSync(withField.out, 'utf8')).held_back, heldBack().held_back, 'create --held-back-file copies every held-back source and its error into a pending receipt')
+  assert.match(withField.result.stdout, /holding back azure-ai-foundry, mistral/, 'create names the held-back sources')
+  const emptyField = create('empty-held-back', [...prUrl, '--held-back-file', emptyHeldBackFile])
+  assert.equal(emptyField.result.status, 0, emptyField.result.stderr)
+  assert(!Object.hasOwn(JSON.parse(fs.readFileSync(emptyField.out, 'utf8')), 'held_back'), 'an empty held-back list leaves held_back out of the receipt')
+  const cleanField = create('clean-held-back', ['--state', 'clean', '--held-back-file', heldBackFile])
+  assert.equal(cleanField.result.status, 1, 'create refuses held-back sources on a clean receipt')
+  assert.match(cleanField.result.stderr, /a clean receipt cannot include held_back/)
+  assert(!fs.existsSync(cleanField.out), 'a refused held-back receipt writes no file')
+  for (const [label, file] of [['with held_back', withField.out], ['without held_back', emptyField.out]]) {
+    const verified = spawnSync(process.execPath, [script, 'verify', '--repo-dir', root, '--receipt', file, '--expected-run-url', runUrl, '--expected-refresh-sha', commit, '--require-match'], { encoding: 'utf8' })
+    assert.equal(verified.status, 0, `the Pages receipt check accepts a pending receipt ${label}: ${verified.stderr}`)
+  }
 } finally {
   fs.rmSync(cliTemp, { recursive: true, force: true })
 }
+assert.throws(() => createFeedRefreshReceipt({ repoDir: root, state: 'clean', checkedAt: '2026-10-19T05:23:00Z', refreshRunUrl: runUrl, refreshSha: commit, heldBack: heldBack().held_back }), /clean receipt cannot include held_back/, 'createFeedRefreshReceipt refuses held_back on a clean receipt')
+assert.equal(validateFeedRefreshReceipt(heldBack(), { repoDir: root, expectedRunUrl: runUrl, expectedRefreshSha: commit }).matches, true, 'a pending receipt with held_back verifies against the feeds it hashes')
 for (const [type, { schema }] of Object.entries(kinds)) {
   assert.equal(catalog.byType.get(type).properties.schema.const, schema, `${type} schema pins the exact receipt schema string`)
   const unknownVersion = validateDocument({ schema: `${schema}.9` })

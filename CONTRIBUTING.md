@@ -141,6 +141,17 @@ Rows the parser can't confirm show up in the diff but don't count. Otherwise a
 weekly run without API keys would open the same empty PR every Monday, which is
 what the first live run did.
 
+One broken source doesn't freeze the others. The weekly refresh runs with
+`--allow-partial`: a source that fails is held back, every entry it supplies
+keeps its committed value, and the healthy sources still reach the feed PR.
+The run still fails and reports every held-back source and its error in the
+PR, the receipt, and the failure issue, so a held-back source is never silent.
+Before this, an Azure page change in November 2026 blocked every feed update
+for 11 days. A held-back source is never replaced with a guess, and a run in
+which every source fails writes nothing. As a result, a feed's `generated`
+time is when that file last changed, not when every source in it was last
+read; [docs/FEEDS.md](docs/FEEDS.md) has the details.
+
 model-eol reports when a model stops answering and runs your eval command, but
 it doesn't evaluate models itself. The reasons are in
 [docs/DESIGN_EVAL_BOUNDARY.md](docs/DESIGN_EVAL_BOUNDARY.md). The eval command

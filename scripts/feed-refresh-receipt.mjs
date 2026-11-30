@@ -8,6 +8,7 @@ import {
   FEED_REFRESH_RECEIPT_SCHEMA,
   assertHttpsUrl,
   assertInstant,
+  assertHeldBack,
   assertSha,
   assertValidFeedRefreshReceipt,
   hashFeedDirectory,
@@ -16,7 +17,7 @@ import {
 export { FEED_REFRESH_RECEIPT_SCHEMA, hashFeedDirectory }
 
 const usage = `Usage:
-  node scripts/feed-refresh-receipt.mjs create --repo-dir DIR --out FILE --state clean|pending --checked-at ISO_DATE --refresh-run-url HTTPS_URL --refresh-sha SHA [--pending-pr-url HTTPS_URL]
+  node scripts/feed-refresh-receipt.mjs create --repo-dir DIR --out FILE --state clean|pending --checked-at ISO_DATE --refresh-run-url HTTPS_URL --refresh-sha SHA [--pending-pr-url HTTPS_URL] [--held-back-file FILE]
   node scripts/feed-refresh-receipt.mjs verify --repo-dir DIR --receipt FILE [--expected-run-url HTTPS_URL] [--expected-refresh-sha SHA] [--github-output FILE] [--require-match]`
 
 const fail = message => {
@@ -32,6 +33,7 @@ export function createFeedRefreshReceipt({
   refreshRunUrl,
   refreshSha,
   pendingPrUrl = null,
+  heldBack = [],
 }) {
   if (state !== 'clean' && state !== 'pending') throw new Error('receipt state must be clean or pending')
   const receipt = {
@@ -46,6 +48,11 @@ export function createFeedRefreshReceipt({
   }
   if (state === 'pending') receipt.pending_pr = assertHttpsUrl(pendingPrUrl, 'pending_pr')
   else if (pendingPrUrl !== null) throw new Error('a clean receipt cannot include pending_pr')
+  if (!Array.isArray(heldBack)) throw new Error('held_back must be an array')
+  if (heldBack.length) {
+    if (state !== 'pending') throw new Error('a clean receipt cannot include held_back')
+    receipt.held_back = assertHeldBack(structuredClone(heldBack))
+  }
   return receipt
 }
 
@@ -89,6 +96,14 @@ export const readFeedRefreshReceipt = (receiptFile, options) => {
   return validateFeedRefreshReceipt(receipt, options)
 }
 
+const readHeldBack = file => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    throw new Error(`unable to read held-back sources ${file}: ${error.message}`)
+  }
+}
+
 const appendGithubOutput = (file, result) => {
   fs.appendFileSync(file, [
     `matches=${result.matches}`,
@@ -112,6 +127,7 @@ function main(argv) {
       'refresh-run-url': { type: 'string' },
       'refresh-sha': { type: 'string' },
       'pending-pr-url': { type: 'string' },
+      'held-back-file': { type: 'string' },
       receipt: { type: 'string' },
       'expected-run-url': { type: 'string' },
       'expected-refresh-sha': { type: 'string' },
@@ -139,10 +155,12 @@ function main(argv) {
       refreshRunUrl: values['refresh-run-url'],
       refreshSha: values['refresh-sha'],
       pendingPrUrl: values['pending-pr-url'] ?? null,
+      heldBack: values['held-back-file'] ? readHeldBack(values['held-back-file']) : [],
     })
     fs.mkdirSync(path.dirname(path.resolve(values.out)), { recursive: true })
     fs.writeFileSync(values.out, `${JSON.stringify(receipt, null, 2)}\n`)
-    console.log(`wrote ${receipt.state} feed refresh receipt for ${receipt.feeds.length} feeds to ${values.out}`)
+    const held = receipt.held_back ? `, holding back ${receipt.held_back.map(item => item.source).join(', ')}` : ''
+    console.log(`wrote ${receipt.state} feed refresh receipt for ${receipt.feeds.length} feeds${held} to ${values.out}`)
     return 0
   }
 

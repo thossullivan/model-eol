@@ -68,7 +68,8 @@ import {
 } from '../providers.mjs'
 import { compareFeeds, renderSemanticDiff } from '../diff.mjs'
 import { MAX_REDIRECTS, SOURCE_FETCH_DEADLINE_MS, credentialHeaderNames, fetchBoundedBody } from '../fetch.mjs'
-import { parseRefreshArgs, sourceFailureError, usage, validateGeneratedFeeds } from '../refresh.mjs'
+import { PARTIAL_EXIT_CODE, parseRefreshArgs, sourceFailureError, usage, validateGeneratedFeeds } from '../refresh.mjs'
+import { heldBackMarkdown, invocationOutcome, readRefreshReport, refreshOutcome } from '../../scripts/feed-refresh-outcome.mjs'
 import { validateFeed } from '../../lib/validate-feed.mjs'
 import { lifecycleFor } from '../../lib/feeds.mjs'
 import { classifyFeedReleasePaths } from '../../scripts/feed-release-guard.mjs'
@@ -3919,10 +3920,36 @@ assert(Object.keys(mixedOutputs).some(publisher => !mixedChanged(publisher)), 'm
 
 const refreshWorkflow = fs.readFileSync(path.join(root, '.github/workflows/feed-refresh.yml'), 'utf8')
 for (const [output, file] of [['providers', 'provider-diff.md'], ['distributors', 'distributor-diff.md']]) {
-  assert(refreshWorkflow.includes(`if [ "\${{ steps.check.outputs.${output} }}" = "3" ] || grep -q '^## Source conflicts$' ${file}; then cat ${file};`), `workflow includes ${file} for source conflicts even when its check exits zero`)
+  assert(refreshWorkflow.includes(`if [ "\${{ steps.check.outputs.${output} }}" = "3" ] || [ "\${{ steps.check.outputs.${output} }}" = "4" ] || grep -q '^## Source conflicts$' ${file}; then cat ${file};`), `workflow includes ${file} for changes, partial checks, and source conflicts`)
 }
-assert(refreshWorkflow.includes('[ "$providers" -ne 0 ] && [ "$providers" -ne 3 ]') && refreshWorkflow.includes('exit code $providers'), 'workflow fails explicitly on unexpected provider refresh exit codes')
-assert(refreshWorkflow.includes('[ "$distributors" -ne 0 ] && [ "$distributors" -ne 3 ]') && refreshWorkflow.includes('exit code $distributors'), 'workflow fails explicitly on unexpected distributor refresh exit codes')
+const sourceCheckWorkflow = fs.readFileSync(path.join(root, '.github/workflows/source-check.yml'), 'utf8')
+const workflowStep = (text, name) => {
+  const start = text.indexOf(`- name: ${name}\n`)
+  const next = text.indexOf('\n      - ', start + 1)
+  return start < 0 ? '' : text.slice(start, next < 0 ? undefined : next)
+}
+reviewTest('feed-refresh workflow: partial refresh flow', () => {
+  for (const [step, command] of [
+    ['Check provider sources for changes', 'node refresh/refresh.mjs --check --allow-partial --report provider-check.json'],
+    ['Check distributor sources for changes', 'node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --check --allow-partial --report distributor-check.json'],
+    ['Regenerate provider feeds', 'node refresh/refresh.mjs --allow-partial --report provider-write.json'],
+    ['Regenerate distributor feeds', 'node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --allow-partial --report distributor-write.json'],
+  ]) strictAssert.ok(workflowStep(refreshWorkflow, step).includes(command), step)
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Decide whether the feeds changed').includes('node scripts/feed-refresh-outcome.mjs --stage check'))
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Confirm what the regeneration wrote').includes('node scripts/feed-refresh-outcome.mjs --stage write'))
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Open feed refresh PR').includes('if [ -s held-back.md ]; then echo; cat held-back.md; fi'))
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Create byte-exact refresh receipt').includes('--held-back-file held-back.json'))
+  for (const step of ['Create byte-exact refresh receipt', 'Upload refresh receipt', 'Record successful refresh check']) {
+    strictAssert.ok(workflowStep(refreshWorkflow, step).includes("if: success() && (steps.check.outputs.changed == 'true' || steps.check.outputs.partial != 'true')"), step)
+  }
+  const order = ['Upload refresh receipt', 'Fail the run for held-back sources', 'Resolve prior feed refresh failure', 'Report feed refresh failure'].map(name => refreshWorkflow.indexOf(`- name: ${name}\n`))
+  strictAssert.ok(order.every((index, position) => index > 0 && (position === 0 || index > order[position - 1])), 'the held-back failure runs after the receipt upload and before the recovery and failure steps')
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Fail the run for held-back sources').includes('exit 1'))
+  const report = workflowStep(refreshWorkflow, 'Report feed refresh failure')
+  strictAssert.ok(report.includes('if: failure() || cancelled()') && report.includes('cat held-back.md') && report.includes('--body-file failure-body.md'))
+  strictAssert.ok(!sourceCheckWorkflow.includes('--allow-partial') && !sourceCheckWorkflow.includes('--report'), 'the daily source check never holds a source back')
+})
+assert(refreshWorkflow.includes('--provider-code "$PROVIDERS"') && refreshWorkflow.includes('--distributor-code "$DISTRIBUTORS"'), 'workflow hands both refresh exit codes to the outcome script, which fails on unexpected ones')
 assert(refreshWorkflow.includes('GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}'), 'workflow passes the Google models endpoint credential')
 assert(refreshWorkflow.match(/--distributor aws-bedrock,vertex-ai,azure-ai-foundry/g)?.length === 2, 'workflow checks and writes every implemented distributor')
 assert(refreshWorkflow.split('MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}').length === 3, 'workflow passes the Mistral credential to both check and regeneration')
@@ -3930,7 +3957,7 @@ assert(refreshWorkflow.split('COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}').le
 assert(refreshWorkflow.includes('--distributor aws-bedrock,vertex-ai'), 'workflow refreshes every implemented distributor')
 assert(refreshWorkflow.includes('issues: write') && refreshWorkflow.includes('if: failure() || cancelled()') && refreshWorkflow.includes('Feed refresh automation failed'), 'workflow gives failed or cancelled refreshes a durable issue')
 assert(/^    timeout-minutes: \d+$/m.test(refreshWorkflow), 'workflow bounds the refresh job so a stuck run is cancelled and reported')
-assert(refreshWorkflow.includes('gh issue comment "$issue" --body "$body"') && refreshWorkflow.includes('gh issue create --title "$title"'), 'workflow updates one failure issue instead of silently repeating failures')
+assert(refreshWorkflow.includes('gh issue comment "$issue" --body-file failure-body.md') && refreshWorkflow.includes('gh issue create --title "$title"'), 'workflow updates one failure issue instead of silently repeating failures')
 assert(refreshWorkflow.includes('Resolve prior feed refresh failure') && refreshWorkflow.includes('gh issue close "$issue" --reason completed'), 'a successful refresh resolves the prior failure issue')
 assert(refreshWorkflow.includes('$GITHUB_STEP_SUMMARY') && refreshWorkflow.includes('no material feed changes were found') && refreshWorkflow.includes('feed-generated date is intentionally unchanged'), 'a successful no-change refresh records an honest result without changing feed freshness')
 assert(refreshWorkflow.includes('node scripts/feed-refresh-receipt.mjs "${args[@]}"') && refreshWorkflow.includes('name: feed-refresh-receipt'), 'every successful refresh uploads a dependency-free receipt artifact')
@@ -4219,12 +4246,167 @@ try {
   fs.rmSync(multiFailureDir, { recursive: true, force: true })
 }
 
+const partialDir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-partial-'))
+try {
+  const partialEnv = { ...process.env, MODEL_EOL_GENERATED: '2099-01-02T03:04:05Z' }
+  const brokenSources = (name, files) => {
+    const dir = path.join(partialDir, name)
+    fs.cpSync(fixtures, dir, { recursive: true })
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text)
+    return dir
+  }
+  const corruptBedrock = '<html><body><table><tr><th>Model ID</th><th>Legacy date</th></tr></table></body></html>'
+  const corruptAzure = '# Retirements\n\ncorrupt\n'
+  const openaiBroken = brokenSources('openai-broken', { 'openai-deprecations.md': corruptOpenAIMarkdown })
+  const distributorsBroken = brokenSources('distributors-broken', { 'bedrock-lifecycle.md': corruptBedrock, 'azure-model-retirement-schedule.md': corruptAzure })
+  const allBroken = brokenSources('all-broken', { 'openai-deprecations.md': corruptOpenAIMarkdown, 'azure-model-retirement-schedule.md': corruptAzure })
+  const refreshInto = (name, args, sources) => {
+    const out = path.join(partialDir, name)
+    const report = path.join(partialDir, `${name}-report.json`)
+    const result = run([...args, '--out', out, '--report', report, '--fixtures', sources], { env: partialEnv })
+    return { ...result, outDir: out, reportFile: report, report: fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : null }
+  }
+  const committedText = file => fs.readFileSync(path.join(root, 'feeds', file), 'utf8')
+  const outText = (run, file) => fs.readFileSync(path.join(run.outDir, file), 'utf8')
+  const providerFiles = Object.values(PROVIDERS).map(provider => provider.feedFile)
+  const heldSources = report => report?.held_back.map(item => item.source)
+  const viaEntries = (text, vias) => JSON.parse(text).models
+    .flatMap(model => (model.distributions ?? []).filter(item => vias.includes(item.via)).map(item => JSON.stringify([model.id, item])))
+    .sort()
+
+  const healthyProviders = refreshInto('healthy-providers', ['--provider', 'all'], fixtures)
+  assert(healthyProviders.code === 0 && healthyProviders.report?.status === 'ok' && healthyProviders.report.written === true && healthyProviders.report.held_back.length === 0 &&
+    JSON.stringify(healthyProviders.report.refreshed) === JSON.stringify(['openai', 'anthropic', 'google', 'mistral', 'cohere']), 'a healthy refresh writes an ok report that lists every refreshed source')
+  const healthyCheck = refreshInto('healthy-check', ['--provider', 'all', '--check', '--allow-partial'], fixtures)
+  assert([0, 3].includes(healthyCheck.code) && healthyCheck.report?.status === 'ok' && healthyCheck.report.check === true && healthyCheck.report.written === false &&
+    healthyCheck.report.changed === (healthyCheck.code === 3) && !fs.existsSync(healthyCheck.outDir), '--allow-partial without a failure keeps the --check exit codes and its report agrees with them')
+
+  const partialProviders = refreshInto('partial-providers', ['--provider', 'all', '--allow-partial'], openaiBroken)
+  assert(partialProviders.code === PARTIAL_EXIT_CODE && PARTIAL_EXIT_CODE === 4, 'a refresh that holds back a provider exits 4')
+  assert(partialProviders.err.includes('refresh failed for 1 source:\n- openai: ') && partialProviders.err.includes('partial refresh: held back openai; their committed entries are unchanged'), 'a partial refresh still prints the source failure in the usual format')
+  assert(outText(partialProviders, 'openai.json') === committedText('openai.json'), 'R1: a held-back provider feed is written byte-identical to the committed feed')
+  assert(providerFiles.filter(file => file !== 'openai.json').every(file => outText(partialProviders, file) === outText(healthyProviders, file)), 'R2: every healthy provider feed matches a fully healthy refresh of the same sources')
+  assert(partialProviders.report?.status === 'partial' && partialProviders.report.written === true && partialProviders.report.check === false &&
+    JSON.stringify(partialProviders.report.refreshed) === JSON.stringify(['anthropic', 'google', 'mistral', 'cohere']) &&
+    JSON.stringify(heldSources(partialProviders.report)) === JSON.stringify(['openai']) && partialProviders.report.held_back[0].error === corruptOpenAIMessage, 'the partial report lists the refreshed sources and the held-back source with its error')
+
+  const vertexOnly = refreshInto('vertex-only', ['--distributor', 'vertex-ai'], fixtures)
+  const partialDistributors = refreshInto('partial-distributors', ['--distributor', 'aws-bedrock,vertex-ai,azure-ai-foundry', '--allow-partial'], distributorsBroken)
+  assert(vertexOnly.code === 0 && partialDistributors.code === PARTIAL_EXIT_CODE && JSON.stringify(heldSources(partialDistributors.report)) === JSON.stringify(['aws-bedrock', 'azure-ai-foundry']) &&
+    JSON.stringify(partialDistributors.report.refreshed) === JSON.stringify(['vertex-ai']), 'a refresh that holds back two distributors exits 4 and names both')
+  assert(outText(partialDistributors, 'amazon.json') === committedText('amazon.json'), 'R1: the publisher feed of a held-back distributor is written byte-identical to the committed feed')
+  const heldVias = ['aws-bedrock', 'azure-ai-foundry']
+  const committedHeld = [...providerFiles, 'amazon.json'].flatMap(file => viaEntries(committedText(file), heldVias))
+  assert(committedHeld.length > 0 && JSON.stringify([...providerFiles, 'amazon.json'].flatMap(file => viaEntries(outText(partialDistributors, file), heldVias))) === JSON.stringify(committedHeld), 'R1: every committed distribution of a held-back distributor stays exactly as committed, and none is added')
+  assert(providerFiles.every(file => outText(partialDistributors, file) === outText(vertexOnly, file)), 'R2: the healthy distributor updates the publisher feeds exactly as it does alone')
+
+  const azureOnly = refreshInto('azure-only', ['--distributor', 'azure-ai-foundry'], fixtures)
+  const composed = refreshInto('composed', ['--provider', 'openai', '--distributor', 'azure-ai-foundry', '--allow-partial'], openaiBroken)
+  assert(azureOnly.code === 0 && composed.code === PARTIAL_EXIT_CODE && JSON.stringify(heldSources(composed.report)) === JSON.stringify(['openai']), 'a held-back provider composed with a healthy distributor exits 4')
+  assert(outText(composed, 'openai.json') === outText(azureOnly, 'openai.json'), 'R1: a healthy distributor merges into a held-back provider exactly as it merges into the committed feed')
+  const withoutDistributions = text => JSON.stringify(JSON.parse(text).models.map(({ distributions, ...model }) => model))
+  assert(withoutDistributions(outText(composed, 'openai.json')) === withoutDistributions(committedText('openai.json')), 'R1: a held-back provider keeps every committed model and lifecycle field')
+
+  const partialCheck = refreshInto('partial-check', ['--provider', 'all', '--check', '--allow-partial'], openaiBroken)
+  assert(partialCheck.code === PARTIAL_EXIT_CODE && !fs.existsSync(partialCheck.outDir) && partialCheck.report?.status === 'partial' && partialCheck.report.check === true &&
+    partialCheck.report.written === false && typeof partialCheck.report.changed === 'boolean', '--check --allow-partial exits 4, writes no feed, and reports whether the healthy sources changed')
+
+  const allFailed = refreshInto('all-failed', ['--provider', 'openai', '--distributor', 'azure-ai-foundry', '--allow-partial'], allBroken)
+  assert(allFailed.code === 1 && !fs.existsSync(allFailed.outDir) && allFailed.out === '' && allFailed.err.includes('refresh failed for 2 sources:') && !allFailed.err.includes('partial refresh'), 'R5: when every source fails, --allow-partial writes nothing, prints no diff, and fails as before')
+  assert(allFailed.report?.status === 'failed' && allFailed.report.written === false && allFailed.report.refreshed.length === 0 &&
+    JSON.stringify(heldSources(allFailed.report)) === JSON.stringify(['openai', 'azure-ai-foundry']), 'R5: the report of a run in which every source failed lists them all and nothing refreshed')
+
+  const strict = refreshInto('strict', ['--provider', 'all'], openaiBroken)
+  assert(strict.code === 1 && !fs.existsSync(strict.outDir) && strict.report?.status === 'failed' && strict.report.refreshed.length === 4, 'without --allow-partial one failing source still stops the run, and the report says so')
+
+  fs.writeFileSync(path.join(partialDir, 'stale-report.json'), '{"status":"ok"}\n')
+  const usageFailure = run(['--provider', 'nobody', '--report', path.join(partialDir, 'stale-report.json')])
+  assert(usageFailure.code !== 0 && fs.readFileSync(path.join(partialDir, 'stale-report.json'), 'utf8') === '{"status":"ok"}\n', 'a usage error exits before touching the report')
+  const early = run(['--provider', 'all', '--check', '--allow-partial', '--report', path.join(partialDir, 'stale-report.json'), '--fixtures', fixtures], { env: { ...partialEnv, MODEL_EOL_CROSS_CHECKS: 'bogus' } })
+  assert(early.code === 1 && !fs.existsSync(path.join(partialDir, 'stale-report.json')), 'a run that fails before any source is read leaves no stale report behind')
+
+  const outcomeScript = path.join(root, 'scripts', 'feed-refresh-outcome.mjs')
+  const outcomeRun = (name, stage, providerCode, providerReport, distributorCode, distributorReport) => {
+    const output = path.join(partialDir, `${name}-output.txt`)
+    const json = path.join(partialDir, `${name}-held-back.json`)
+    const markdown = path.join(partialDir, `${name}-held-back.md`)
+    const result = spawnSync(process.execPath, [outcomeScript, '--stage', stage, '--provider-code', String(providerCode), '--provider-report', providerReport, '--distributor-code', String(distributorCode), '--distributor-report', distributorReport, '--held-back-json', json, '--held-back-markdown', markdown, '--github-output', output], { encoding: 'utf8' })
+    const outputs = fs.existsSync(output) ? Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('='))) : {}
+    return { ...result, outputs, heldBack: fs.existsSync(json) ? JSON.parse(fs.readFileSync(json, 'utf8')) : null, markdown: fs.existsSync(markdown) ? fs.readFileSync(markdown, 'utf8') : null }
+  }
+  const missing = path.join(partialDir, 'no-such-report.json')
+  const partialOutcome = outcomeRun('outcome-partial', 'check', partialCheck.code, partialCheck.reportFile, healthyCheck.code, healthyCheck.reportFile)
+  assert(partialOutcome.status === 0 && partialOutcome.outputs.status === 'partial' && partialOutcome.outputs.partial === 'true' && partialOutcome.outputs.held_back === 'openai' &&
+    partialOutcome.outputs.changed === String(partialCheck.report.changed || healthyCheck.code === 3), 'the workflow outcome of a partial provider check is partial, with the changed flag of the healthy sources')
+  assert(JSON.stringify(partialOutcome.heldBack) === JSON.stringify(partialCheck.report.held_back) && partialOutcome.markdown.startsWith('## Held back sources') && partialOutcome.markdown.includes(corruptOpenAIMessage), 'the workflow outcome writes the held-back list for the receipt and the PR body')
+  const heldInvocation = outcomeRun('outcome-held', 'write', allFailed.code, allFailed.reportFile, 0, healthyProviders.reportFile)
+  assert(heldInvocation.status === 0 && heldInvocation.outputs.status === 'partial' && heldInvocation.outputs.held_back === 'openai,azure-ai-foundry', 'an invocation whose every source failed is held back when the other invocation refreshed')
+  const bothHeld = outcomeRun('outcome-both-held', 'check', allFailed.code, allFailed.reportFile, allFailed.code, allFailed.reportFile)
+  assert(bothHeld.status === 1 && bothHeld.outputs.status === 'failed' && bothHeld.stderr.includes('every source failed - no feed written'), 'R5: the workflow outcome fails when no source was refreshed')
+  const strictOutcome = outcomeRun('outcome-strict', 'check', strict.code, strict.reportFile, 0, healthyProviders.reportFile)
+  assert(strictOutcome.status === 1 && strictOutcome.stderr.includes('provider refresh failed with exit code 1 - no feed written'), 'a failure without --allow-partial stays fatal in the workflow outcome')
+  const noReport = outcomeRun('outcome-no-report', 'check', 0, missing, 0, healthyProviders.reportFile)
+  assert(noReport.status === 1 && noReport.stderr.includes('provider refresh failed with exit code 0 and wrote no report'), 'a refresh that wrote no report is fatal in the workflow outcome')
+  const noCode = outcomeRun('outcome-no-code', 'check', '', healthyProviders.reportFile, 0, healthyProviders.reportFile)
+  assert(noCode.status === 1 && noCode.stderr.includes('provider refresh recorded no exit code'), 'a step that recorded no exit code is fatal in the workflow outcome')
+} finally {
+  fs.rmSync(partialDir, { recursive: true, force: true })
+}
+
+reviewTest('refresh outcome: each invocation state follows from its exit code and its report together', () => {
+  const report = (status, refreshed, held, changed = false) => ({ status, check: true, written: false, changed, refreshed, held_back: held.map(source => ({ source, error: `${source} broke` })) })
+  strictAssert.equal(invocationOutcome('provider', '3', report('ok', ['openai'], []), 'check').changed, true)
+  strictAssert.equal(invocationOutcome('provider', '0', report('ok', ['openai'], [], true), 'write').changed, true)
+  strictAssert.equal(invocationOutcome('provider', '4', report('partial', ['openai'], ['google'], true), 'check').state, 'partial')
+  strictAssert.equal(invocationOutcome('provider', '1', report('failed', [], ['openai']), 'check').state, 'held')
+  strictAssert.equal(invocationOutcome('provider', '2', report('failed', [], ['openai']), 'check').state, 'held')
+  for (const [code, document] of [
+    ['4', report('ok', ['openai'], [])],
+    ['0', report('partial', ['openai'], ['google'])],
+    ['4', report('partial', [], ['google'])],
+    ['1', report('failed', ['openai'], ['google'])],
+    ['1', report('ok', ['openai'], [])],
+    ['3', report('failed', [], ['openai'])],
+    ['4', null],
+    ['x', report('ok', ['openai'], [])],
+  ]) strictAssert.equal(invocationOutcome('provider', code, document, 'check').state, 'fatal', `${code} ${JSON.stringify(document)}`)
+  const ok = invocationOutcome('distributor', '0', report('ok', ['vertex-ai'], []), 'check')
+  strictAssert.deepEqual(refreshOutcome([ok, ok]), { status: 'healthy', changed: false, partial: false, heldBack: [], reasons: [] })
+  strictAssert.equal(refreshOutcome([invocationOutcome('provider', '1', report('failed', [], ['openai']), 'check'), ok]).status, 'partial')
+  strictAssert.equal(refreshOutcome([invocationOutcome('provider', '9', null, 'check'), invocationOutcome('distributor', '4', report('partial', ['vertex-ai'], ['aws-bedrock']), 'check')]).status, 'failed')
+})
+
+reviewTest('refresh outcome: the held-back markdown fences each error so it cannot escape into the PR or issue body', () => {
+  strictAssert.equal(heldBackMarkdown([]), '')
+  const markdown = heldBackMarkdown([{ source: 'mistral', error: 'bad row\n~~~~\n@someone ~~~~~ end' }])
+  strictAssert.ok(markdown.includes('- `mistral`\n\n~~~~~~text\nbad row\n~~~~\n@someone ~~~~~ end\n~~~~~~\n'), markdown)
+})
+
+reviewTest('refresh outcome: a missing report reads as null and a malformed one is refused', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-outcome-'))
+  try {
+    strictAssert.equal(readRefreshReport(path.join(dir, 'none.json')), null)
+    const bad = path.join(dir, 'bad.json')
+    fs.writeFileSync(bad, '{"status":"partial","changed":true,"refreshed":["openai"],"held_back":[{"source":"google"}]}')
+    strictAssert.throws(() => readRefreshReport(bad), /malformed/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+reviewTest('refresh CLI: --allow-partial is opt-in and --report needs a path', () => {
+  strictAssert.equal(parseRefreshArgs([]).allowPartial, false)
+  strictAssert.equal(parseRefreshArgs(['--allow-partial']).allowPartial, true)
+  strictAssert.throws(() => parseRefreshArgs(['--report', '']), /--report needs a file path/)
+  strictAssert.match(usage(), /--allow-partial/)
+})
+
 const exitCoded = (message, exitCode) => Object.assign(new Error(message), { exitCode })
 const sameCodeError = sourceFailureError([{ source: 'openai', error: exitCoded('first', 2) }, { source: 'google', error: exitCoded('second', 2) }])
 assert(sameCodeError.message === 'refresh failed for 2 sources:\n- openai: first\n- google: second' && sameCodeError.exitCode === 2, 'source failures that share an exit code keep it')
 assert(sourceFailureError([{ source: 'openai', error: exitCoded('first', 2) }, { source: 'google', error: new Error('second') }]).exitCode === 1, 'source failures with mixed exit codes exit 1')
-for (const code of [0, 3]) {
-  assert(sourceFailureError([{ source: 'openai', error: exitCoded('first', code) }, { source: 'google', error: exitCoded('second', code) }]).exitCode === 1, `source failures that share exit code ${code} exit 1, never a healthy --check code`)
+for (const code of [0, 3, PARTIAL_EXIT_CODE]) {
+  assert(sourceFailureError([{ source: 'openai', error: exitCoded('first', code) }, { source: 'google', error: exitCoded('second', code) }]).exitCode === 1, `source failures that share exit code ${code} exit 1, never a healthy --check code or the partial code`)
 }
 
 const corruptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-corrupt-'))
