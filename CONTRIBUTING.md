@@ -136,6 +136,14 @@ result is labeled `publisher-fallback` only when the publisher has a `shutdown`
 or `announced` date; with neither, it is `ok` with no `via`. An earlier, more
 cautious reading told Azure users their models were gone five months early.
 
+A page source with a parser for both its Markdown copy and its HTML page
+reads both. The Markdown copy wins whenever it parses; the HTML page is used
+only when it doesn't. A fallback, a disagreement between the two, or a broken
+HTML page is a warning in the weekly refresh, so the feeds keep coming from the
+copy that still parses, and a failure in the daily source check, so a person
+fixes the broken copy before the other one breaks too. Notes and other prose
+aren't compared, because the two copies differ in punctuation.
+
 `refresh --check` exits 3 only when the generated files change materially.
 Rows the parser can't confirm show up in the diff but don't count. Otherwise a
 weekly run without API keys would open the same empty PR every Monday, which is

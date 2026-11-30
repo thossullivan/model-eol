@@ -126,6 +126,14 @@ cross-check differently:
   cross-check, fails the check, and it is reported through the "Source check
   failed" issue like any unreadable source.
 
+Most pages are also read twice, as their Markdown copy and as the HTML page
+itself (OpenAI, Anthropic, Mistral, Cohere, and Vertex AI). The Markdown copy
+is used when it parses and the HTML page when it doesn't. A fallback to the
+HTML page, a broken HTML page, or records on which the two disagree are treated
+like a failed cross-check: a warning and a "Source conflicts" line in the
+weekly refresh, a failure of that source in the daily source check. See
+[`refresh/README.md`](../refresh/README.md#markdown-copy-and-html-page).
+
 The Anthropic models API also supplies the current model IDs, which add new
 models to the feed and clear stale dates, like the OpenAI, Google, Mistral, and
 Cohere models endpoints. A failure to list those IDs (an HTTP or network

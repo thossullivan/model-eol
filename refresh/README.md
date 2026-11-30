@@ -12,7 +12,8 @@ the weekly workflow uses this code, see [docs/FEEDS.md](../docs/FEEDS.md).
 | `azure-models-api.mjs` | The Azure models API reader and its comparison with the Azure retirement page. |
 | `bedrock-models-api.mjs` | The Bedrock `ListFoundationModels` reader and its comparison with the Bedrock lifecycle page. |
 | `aws-sigv4.mjs` | AWS Signature Version 4 request signing with `node:crypto`, checked against the AWS SigV4 test suite. |
-| `cross-checks.mjs` | Reads `MODEL_EOL_CROSS_CHECKS`, the policy for a failed cross-check, for the Anthropic, Azure, and Bedrock models API readers and for `refresh.mjs`, which refuses an unknown value before reading any source. |
+| `cross-checks.mjs` | Reads `MODEL_EOL_CROSS_CHECKS`, the policy for a failed cross-check, for the Anthropic, Azure, and Bedrock models API readers, for the HTML page fallback, and for `refresh.mjs`, which refuses an unknown value before reading any source. |
+| `representations.mjs` | Reads a page source from its Markdown copy with its HTML page as the fallback, and compares the two when both parse. |
 | `markdown.mjs` | Strict reader for GitHub-flavored Markdown pipe tables, with an HTML rendering for the HTML row readers, and the line preparation and block checks the Markdown converters share. |
 | `fetch.mjs` | Bounded HTTP fetches (30-second deadline, 8 MiB limit) for Anthropic model pages and distributor pages. It re-exports `lib/fetch-bounded.mjs`, which the bot's `--feeds-url` download also uses. |
 | `diff.mjs` | The semantic diff used for `--check` and for refresh PR bodies. |
@@ -133,6 +134,60 @@ read in one request.
 A change that makes a parser accept more input has to show that the new input
 can't produce a row bound to the wrong model. Add a fixture that would have
 produced a misaligned row and assert that it is refused.
+
+## Markdown copy and HTML page
+
+Most sources publish the same page twice: the HTML page people read and a
+Markdown copy, which the refresh prefers because it is smaller and has no
+layout markup. Either one can break on its own, as the Mistral Markdown copy
+did in November 2026 when it lost its tables. So each source that has a
+working parser for both reads both:
+
+| Source | Markdown copy | HTML page |
+|---|---|---|
+| OpenAI | `deprecations.md` | `deprecations` |
+| Anthropic | `model-deprecations.md` | `model-deprecations` |
+| Mistral | `models.md` | `models` |
+| Cohere | `deprecations.md` | `deprecations` |
+| Vertex AI | `model-versions.md.txt` | `model-versions` |
+
+Google, Bedrock, and Azure read only their Markdown copy. Google's HTML page
+is a script shell with no tables. Bedrock has no HTML parser, and its model
+cards would double the number of fetches. Azure's HTML parser reads the live
+page with the same records as the Markdown copy, but on the day the fallback
+was added both copies failed the same footnote check, so it isn't wired yet;
+add it to `DISTRIBUTOR_PAGE_PARSERS` with a `pageUrl` once both parse.
+
+- Both are fetched, one extra request per source. Anthropic's model pages and
+  the Bedrock cards are read once, as before.
+- The Markdown result is used when it parses. When it doesn't, the HTML
+  result is used, with `warning: <source> Markdown copy failed (...); the HTML
+  page <url> was used instead` and a line under "Source conflicts".
+- When neither parses, the source fails with one error that names both URLs
+  and both messages.
+- When both parse, their records are compared on model IDs (including
+  section, version, and aliases), `announced`, `shutdown`, `date_precision`,
+  status and lifecycle, and replacement IDs. Prose such as notes and the
+  `source` URL is left out, because the two copies differ in punctuation, and
+  so are record order and the order of aliases and replacement options. Any
+  difference is a source conflict that names the records; the Markdown result
+  is kept.
+- When the HTML page fails but the Markdown copy parses, the Markdown result
+  is used and the failure is a source conflict, because the next break of the
+  Markdown copy would have no fallback.
+- `MODEL_EOL_CROSS_CHECKS=strict`, which the daily source check sets, turns
+  each of these conflicts into a failure of the source, so the "Source check
+  failed" issue fires while the weekly refresh still regenerates from the
+  representation that parses.
+- A fixture run reads the HTML page only when the fixture directory has one:
+  `<provider>-deprecations-page.html` for a publisher, or
+  `vertex-model-versions.html` for Vertex AI. Otherwise it reads the Markdown
+  copy alone, as a live run did before.
+
+The structure check below fingerprints only the Markdown copies. The HTML
+page parsers check their table headers as strictly as the Markdown ones, and
+the record comparison above catches an HTML page that drifts from its
+Markdown copy, which a header fingerprint would not.
 
 ## Markdown pipe tables
 
@@ -494,8 +549,9 @@ feed cite the human page as `source`. The page has no announcement dates.
 
 The refresh reads the Markdown copy of the
 [Mistral models page](https://docs.mistral.ai/models), fetched from
-`https://docs.mistral.ai/models.md`. Records cite the page itself. It reads the
-page's pipe tables directly, following the
+`https://docs.mistral.ai/models.md`, with the page itself as the
+[fallback](#markdown-copy-and-html-page). Records cite the page itself. It
+reads the page's pipe tables directly, following the
 [Markdown pipe table](#markdown-pipe-tables) rules, so a misaligned row stops
 the run with its line number.
 
@@ -519,6 +575,29 @@ the run with its line number.
   in dates or replacement stop the run.
 - An HTML body, an HTML `<table>` in the Markdown, or a page without a
   lifecycle table with rows stops the run.
+
+The HTML page parser reads the visible "Deprecated & retired models" table,
+not the app data embedded in the page's scripts, which is an internal format.
+Its records have the same shape as the Markdown parser's.
+
+- The table's header is exactly Model, Version, API, Deprecation, Retirement,
+  Alternative, and the nearest heading above it mentions deprecation or
+  retirement. Any other table whose labels look like a lifecycle table, as in
+  the Markdown rules, stops the run, and so do merged cells and a row without
+  six data cells. Script, style, and template elements and comments are not
+  read.
+- The API cell holds one inline code chip per ID. The first chip is the model
+  ID; the others are aliases, such as `codestral-latest`, and are not recorded,
+  as the Markdown copy listed only the model ID. Text outside a chip, a chip
+  that isn't a valid ID, a nested chip, a first chip ending in `-latest`, or a
+  first chip that a later chip extends (`open-mistral-nemo` before
+  `open-mistral-nemo-2407`) stops the run. A cell with only `-` is a row without an API ID, which is
+  skipped and reported with its version.
+- The page has no Status column. The Markdown copy's Status added no field to
+  a record, only checks, so nothing is derived in its place: a row in this
+  table is deprecated or retired by being there.
+- Dates, the alternative note, duplicate rows, and shutdown before
+  announcement follow the Markdown rules. An Alternative of `-` means none.
 
 ## Cohere
 
@@ -975,7 +1054,10 @@ Start from the closest existing parser and keep its shape: strict table
 identity, ID grammar checks, and a thrown error whenever the page doesn't look
 the way the parser expects.
 
-1. Record the live page as a fixture under `test/fixture/`.
+1. Record the live page as a fixture under `test/fixture/`. When the source
+   has both a Markdown copy and an HTML page, write a parser for each and
+   [wire the HTML page as the fallback](#markdown-copy-and-html-page) once both
+   parse the live page with the same records.
 2. Write tests against the fixture. `node refresh/test/run.mjs` runs only the
    refresh tests.
 3. Run `node refresh/shapes.mjs --write` so the structure snapshot covers the

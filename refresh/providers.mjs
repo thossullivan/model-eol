@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { strictCrossChecks } from './cross-checks.mjs'
 import { fetchBoundedBody } from './fetch.mjs'
+import { readPageSource } from './representations.mjs'
 import {
   MARKDOWN_ATX_HEADING,
   MARKDOWN_ESCAPABLE,
@@ -30,6 +31,7 @@ export const PROVIDERS = {
     feedFile: 'openai.json',
     modelsUrl: 'https://api.openai.com/v1/models',
     deprecationsUrl: 'https://developers.openai.com/api/docs/deprecations',
+    deprecationsPageUrl: 'https://developers.openai.com/api/docs/deprecations',
     deprecationsFetchUrl: 'https://developers.openai.com/api/docs/deprecations.md',
     keyEnv: 'OPENAI_API_KEY',
     headers: {},
@@ -39,6 +41,7 @@ export const PROVIDERS = {
     feedFile: 'anthropic.json',
     modelsUrl: 'https://api.anthropic.com/v1/models',
     deprecationsUrl: 'https://platform.claude.com/docs/en/about-claude/model-deprecations',
+    deprecationsPageUrl: 'https://platform.claude.com/docs/en/about-claude/model-deprecations',
     deprecationsFetchUrl: 'https://platform.claude.com/docs/en/about-claude/model-deprecations.md',
     aliasesUrl: 'https://platform.claude.com/docs/llms.txt',
     keyEnv: 'ANTHROPIC_API_KEY',
@@ -62,6 +65,7 @@ export const PROVIDERS = {
     feedFile: 'mistral.json',
     modelsUrl: 'https://api.mistral.ai/v1/models',
     deprecationsUrl: 'https://docs.mistral.ai/models',
+    deprecationsPageUrl: 'https://docs.mistral.ai/models',
     deprecationsFetchUrl: 'https://docs.mistral.ai/models.md',
     keyEnv: 'MISTRAL_API_KEY',
     headers: {},
@@ -71,6 +75,7 @@ export const PROVIDERS = {
     feedFile: 'cohere.json',
     modelsUrl: 'https://api.cohere.com/v1/models?page_size=1000',
     deprecationsUrl: 'https://docs.cohere.com/docs/deprecations',
+    deprecationsPageUrl: 'https://docs.cohere.com/docs/deprecations',
     deprecationsFetchUrl: 'https://docs.cohere.com/docs/deprecations.md',
     keyEnv: 'COHERE_API_KEY',
     headers: {},
@@ -1553,6 +1558,133 @@ export function parseMistralDeprecationsMarkdown(markdown, sourceUrl = PROVIDERS
   return { records: [...records.values()], skipped }
 }
 
+const MISTRAL_HTML_LIFECYCLE_HEADER = ['model', 'version', 'api', 'deprecation', 'retirement', 'alternative']
+const MISTRAL_HIDDEN_ELEMENT = /<(script|style|template)(?=[\s>/])[^>]*>/gi
+const MISTRAL_CHIP_OPEN = /^<(?:code\b|span\b[^>]*\bdata-code-inline\s*=\s*["']?true\b)/i
+const MISTRAL_NONE = new Set(['', '-'])
+
+/** The page without script, style, and template elements, cut out by position rather than rewritten. */
+function mistralVisibleHtml(html) {
+  const lower = html.toLowerCase()
+  const parts = []
+  let cursor = 0
+  for (const open of html.matchAll(MISTRAL_HIDDEN_ELEMENT)) {
+    if (open.index < cursor) continue
+    parts.push(html.slice(cursor, open.index))
+    const close = lower.indexOf(`</${open[1].toLowerCase()}`, open.index + open[0].length)
+    const end = close < 0 ? -1 : lower.indexOf('>', close)
+    if (end < 0) throw new Error(`mistral models page has an unclosed <${open[1].toLowerCase()}> element`)
+    cursor = end + 1
+  }
+  parts.push(html.slice(cursor))
+  return stripComments(parts.join(' '))
+}
+
+/** The ids in an API cell, one per inline-code chip element; the first is the model, the rest are aliases. */
+function mistralApiIds(cellHtml, label) {
+  const chips = []
+  const outside = []
+  let chip
+  let cursor = 0
+  for (const tag of cellHtml.matchAll(/<(\/?)([A-Za-z][A-Za-z0-9-]*)\b[^>]*?(\/?)>/g)) {
+    const name = tag[2].toLowerCase()
+    if (tag[3]) continue
+    if (!chip) {
+      if (tag[1] || !MISTRAL_CHIP_OPEN.test(tag[0])) continue
+      outside.push(cellHtml.slice(cursor, tag.index))
+      chip = { name, depth: 1, start: tag.index + tag[0].length }
+      continue
+    }
+    if (!tag[1] && MISTRAL_CHIP_OPEN.test(tag[0])) throw new Error(`mistral deprecations row ${label} has a nested API id chip`)
+    if (name !== chip.name) continue
+    chip.depth += tag[1] ? -1 : 1
+    if (chip.depth) continue
+    chips.push(plainText(cellHtml.slice(chip.start, tag.index)))
+    cursor = tag.index + tag[0].length
+    chip = undefined
+  }
+  if (chip) throw new Error(`mistral deprecations row ${label} has an unclosed API id chip`)
+  outside.push(cellHtml.slice(cursor))
+  const loose = plainText(outside.join(' '))
+  if (chips.length ? loose : !MISTRAL_NONE.has(loose)) {
+    throw new Error(`mistral deprecations row ${label} has API text outside an id chip: ${loose}`)
+  }
+  for (const id of chips) {
+    if (!MODEL_ID_PATTERN.test(id)) throw new Error(`mistral deprecations table refused row: invalid-model-id: ${id || '(empty)'}`)
+  }
+  return [...new Set(chips)]
+}
+
+function mistralHtmlTableKind(labels) {
+  if (labels.join('|') === MISTRAL_HTML_LIFECYCLE_HEADER.join('|')) return 'lifecycle'
+  const lifecycle = labels.some(label => /deprecat|retire|replacement|alternative/.test(label)) ||
+    labels.filter(label => ['model', 'version', 'api', 'api name', 'status'].includes(label)).length >= 2
+  if (lifecycle) throw new Error(`mistral deprecations table has unrecognised or ambiguous header: ${labels.join(' | ')}`)
+  return undefined
+}
+
+/** Parse the visible deprecated-models table of Mistral's HTML models page into the Markdown parser's record shape. */
+export function parseMistralDeprecationsHtml(html, sourceUrl = PROVIDERS.mistral.deprecationsUrl) {
+  if (typeof html !== 'string' || !html.trim()) throw new Error('mistral models page is empty')
+  try {
+    new URL(sourceUrl)
+  } catch {
+    throw new Error(`mistral deprecations source is not a URL: ${sourceUrl}`)
+  }
+  if (!isHtmlBody(html)) throw new Error('mistral models page is not HTML')
+  const visible = mistralVisibleHtml(html)
+  const records = new Map()
+  const skipped = []
+  let recognisedTables = 0
+  for (const [start, end] of outermostTableSpans(visible)) {
+    const table = visible.slice(start, end)
+    if (/<table\b/i.test(table.slice(1))) throw new Error('mistral models page has a nested table')
+    const rows = tableRows(table)
+    if (!rows.length) continue
+    const kind = mistralHtmlTableKind(rows[0].cells.map(cell => cell.text.toLowerCase()))
+    if (kind !== 'lifecycle') continue
+    const headings = [...visible.slice(0, start).matchAll(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]\s*>/gi)]
+    const heading = headings.length ? plainText(headings.at(-1)[1]) : ''
+    if (!/deprecat|retir/i.test(heading)) throw new Error(`mistral lifecycle table is not under a deprecated or retired models heading: ${heading || '(none)'}`)
+    if (/<t[hd]\b[^>]*\b(?:rowspan|colspan)\s*=/i.test(table)) throw new Error('mistral deprecations table has merged cells')
+    if (rows[0].cells.some(cell => cell.kind !== 'th')) throw new Error('mistral deprecations table header is not a header row')
+    const body = rows.slice(1)
+    if (!body.length) continue
+    recognisedTables++
+    for (const [index, row] of body.entries()) {
+      const position = `row ${index + 1}`
+      if (row.cells.length !== MISTRAL_HTML_LIFECYCLE_HEADER.length || row.cells.some(cell => cell.kind !== 'td')) {
+        throw new Error(`mistral deprecations table ${position} is not ${MISTRAL_HTML_LIFECYCLE_HEADER.length} data cells: ${row.cells.map(cell => `<${cell.kind}>`).join('') || '(no cells)'}`)
+      }
+      const [modelCell, versionCell, apiCell, deprecationCell, retirementCell, alternativeCell] = row.cells
+      const model = modelCell.text
+      const version = MISTRAL_NONE.has(versionCell.text) ? '' : versionCell.text
+      const ids = mistralApiIds(apiCell.html, `${model || '(unnamed model)'} (${position})`)
+      if (!ids.length) {
+        skipped.push({ model, version })
+        continue
+      }
+      const [id] = ids
+      if (/-latest$/i.test(id)) throw new Error(`mistral deprecations row ${id} lists a -latest alias as its model id`)
+      const pinned = ids.find(alias => alias.startsWith(`${id}-`))
+      if (pinned) throw new Error(`mistral deprecations row ${id} lists ${pinned} after it, so its first id looks like an alias`)
+      const announced = mistralDate(deprecationCell.text, id, 'deprecation')
+      const shutdown = mistralDate(retirementCell.text, id, 'retirement')
+      if (shutdown < announced) throw new Error(`mistral deprecations row ${id} has shutdown before announcement`)
+      const record = { id, announced, shutdown, source: sourceUrl }
+      if (!MISTRAL_NONE.has(alternativeCell.text)) record.replacement_note = `Mistral lists ${alternativeCell.text} as the alternative`
+      const previous = records.get(id)
+      if (previous && (previous.announced !== announced || previous.shutdown !== shutdown || !sameReplacementPayload(previous, record))) {
+        throw new Error(`mistral deprecations page has conflicting rows for ${id}`)
+      }
+      if (!previous) records.set(id, record)
+    }
+  }
+  if (!recognisedTables) throw new Error('mistral models page has no recognised deprecated models table with data rows')
+  if (!records.size) throw new Error('mistral models page has no model entries')
+  return { records: [...records.values()], skipped }
+}
+
 function cohereModelId(id) {
   if (typeof id !== 'string' || !MODEL_ID_PATTERN.test(id)) {
     const reason = /[\s/]/.test(id ?? '') ? 'endpoint-or-product-row' : 'invalid-model-id'
@@ -2608,6 +2740,27 @@ const fixtureNames = {
     '{provider}/deprecations.htm',
     '{provider}/deprecations.md',
   ],
+  deprecationsPage: ['{provider}-deprecations-page.html'],
+}
+
+const asRecords = parse => (...args) => ({ records: parse(...args) })
+
+// The HTML page parsers that pass on their live pages; Google's page is a script shell with no tables.
+const DEPRECATIONS_PARSERS = {
+  openai: { markdown: asRecords(parseOpenAIDeprecationsMarkdown), html: asRecords(parseOpenAIDeprecations) },
+  anthropic: { markdown: asRecords(parseAnthropicDeprecations), html: asRecords(parseAnthropicDeprecationsHtml) },
+  google: { markdown: asRecords(parseGoogleDeprecations) },
+  mistral: { markdown: parseMistralDeprecationsMarkdown, html: parseMistralDeprecationsHtml },
+  cohere: { markdown: asRecords(parseCohereDeprecationsMarkdown), html: asRecords(parseCohereDeprecations) },
+}
+
+/** The fixture path for an optional source, or undefined when the directory has none. */
+function optionalFixture(dir, provider, kind) {
+  for (const template of fixtureNames[kind] ?? []) {
+    const candidate = path.join(path.resolve(dir), template.replace('{provider}', provider))
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate
+  }
+  return undefined
 }
 
 export function findFixture(dir, provider, kind) {
@@ -2704,29 +2857,29 @@ export async function loadProviderSources(config, options = {}) {
     }
   }
 
-  let html
-  let fixturePath
-  if (fixtures) {
-    fixturePath = findFixture(fixtures, config.publisher, 'deprecations')
-    html = fs.readFileSync(fixturePath, 'utf8')
-    notice(`notice: ${config.publisher} deprecations fixture: ${path.relative(process.cwd(), fixturePath)}`)
-  } else {
-    html = await fetchBody(config.deprecationsFetchUrl ?? config.deprecationsUrl, {}, config.publisher, fetchImpl)
+  const parsers = DEPRECATIONS_PARSERS[config.publisher] ?? { markdown: body => ({ records: parseDeprecationsHtml(body, config.deprecationsUrl, config.publisher) }) }
+  const parseOptions = { now: options.now }
+  const readFixture = (file, what) => {
+    notice(`notice: ${config.publisher} ${what} fixture: ${path.relative(process.cwd(), file)}`)
+    return fs.readFileSync(file, 'utf8')
   }
-
-  const mistral = config.publisher === 'mistral' ? parseMistralDeprecationsMarkdown(html, config.deprecationsUrl, { now: options.now }) : undefined
-  const deprecations = config.publisher === 'openai'
-    ? parseOpenAIDeprecationsMarkdown(html, config.deprecationsUrl, { now: options.now })
-    : config.publisher === 'google'
-      ? parseGoogleDeprecations(html, config.deprecationsUrl)
-      : config.publisher === 'anthropic'
-        ? parseAnthropicDeprecations(html, config.deprecationsUrl)
-        : config.publisher === 'mistral'
-          ? mistral.records
-          : config.publisher === 'cohere'
-            ? parseCohereDeprecationsMarkdown(html, config.deprecationsUrl)
-            : parseDeprecationsHtml(html, config.deprecationsUrl, config.publisher)
-  const skipped = mistral?.skipped ?? []
+  const markdownFixture = fixtures ? findFixture(fixtures, config.publisher, 'deprecations') : undefined
+  const markdownUrl = config.deprecationsFetchUrl ?? config.deprecationsUrl
+  const markdown = {
+    url: markdownFixture ?? markdownUrl,
+    load: async () => markdownFixture ? readFixture(markdownFixture, 'deprecations') : fetchBody(markdownUrl, {}, config.publisher, fetchImpl),
+    parse: body => parsers.markdown(body, config.deprecationsUrl, parseOptions),
+  }
+  const pageFixture = fixtures ? optionalFixture(fixtures, config.publisher, 'deprecationsPage') : undefined
+  const pageUrl = parsers.html && (fixtures ? pageFixture : config.deprecationsPageUrl)
+  const page = pageUrl && {
+    url: pageUrl,
+    load: async () => pageFixture ? readFixture(pageFixture, 'deprecations page') : fetchBody(pageUrl, {}, config.publisher, fetchImpl),
+    parse: body => parsers.html(body, config.deprecationsUrl, parseOptions),
+  }
+  const representations = await readPageSource({ via: `${config.publisher} deprecations`, markdown, html: page, env, notice })
+  const deprecations = representations.result.records
+  const skipped = representations.result.skipped ?? []
   for (const row of skipped) {
     notice(`notice: ${config.publisher} skipped ${row.model} (version ${row.version || 'not listed'}): no API id`)
   }
@@ -2736,7 +2889,7 @@ export async function loadProviderSources(config, options = {}) {
     notice(`notice: ${config.publisher} models endpoint flags ${id} as deprecated without a dated announcement`)
   }
   if (config.publisher === 'anthropic') currentModels = await loadAnthropicModelPages(config, { fixtures, fetchImpl })
-  const sourceConflicts = []
+  const sourceConflicts = [...representations.conflicts]
   if (crossCheckFailure) {
     notice(`warning: anthropic models API cross-check failed: ${crossCheckFailure}`)
     sourceConflicts.push({ via: 'models-api', publisher: config.publisher, reason: 'cross-check-failed', message: crossCheckFailure })

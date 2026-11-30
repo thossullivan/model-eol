@@ -36,6 +36,7 @@ import {
 } from './markdown.mjs'
 
 import { assertIsoDate, dateCandidates, dateFromText, MODEL_ID_PATTERN, rowLifecycleLabel, sectionProse, stripComments } from './providers.mjs'
+import { readPageSource } from './representations.mjs'
 
 export { MAX_SOURCE_BODY_BYTES as MAX_DISTRIBUTOR_BODY_BYTES } from './fetch.mjs'
 
@@ -71,6 +72,8 @@ export const DISTRIBUTORS = {
     sourceUrl: VERTEX_MODEL_VERSIONS_URL,
     sourceFetchUrl: VERTEX_MODEL_VERSIONS_MARKDOWN_URL,
     fixture: 'vertex-model-versions.md',
+    pageUrl: VERTEX_MODEL_VERSIONS_URL,
+    pageFixture: 'vertex-model-versions.html',
   },
   'azure-ai-foundry': {
     name: 'azure-ai-foundry',
@@ -1727,22 +1730,38 @@ async function modelsApiCrossCheck(parsed, options, { via, label, unset, credent
   return { parsed }
 }
 
+// The HTML page parsers that pass on their live pages; Bedrock has none, and Azure waits until both its copies parse.
+const DISTRIBUTOR_PAGE_PARSERS = {
+  'vertex-ai': body => ({ records: parseVertexModelVersionsHtml(body) }),
+}
+
 export async function loadDistributorSource(distributor = 'aws-bedrock', options = {}) {
   const config = DISTRIBUTORS[distributor]
   if (!config) throw new Error(`unknown distributor ${distributor}`)
-  let html
-  let fixturePath
-  if (options.fixtures) {
-    fixturePath = findDistributorFixture(options.fixtures, distributor)
-    html = fs.readFileSync(fixturePath, 'utf8')
-    ;(options.notice ?? console.error)(`notice: ${distributor} lifecycle fixture: ${path.relative(process.cwd(), fixturePath)}`)
-  } else {
-    html = await fetchBody(config.sourceFetchUrl ?? config.sourceUrl, distributor, options.fetchImpl, { headers: { ...config.sourceHeaders } })
-  }
   const notice = options.notice ?? console.error
-  let parsed = distributor === 'azure-ai-foundry'
-    ? parseAzureModelRetirementScheduleMarkdown(html, { now: options.now ?? new Date() })
-    : distributor === 'aws-bedrock' ? parseBedrockLifecycleMarkdownRows(html) : { records: parseVertexModelVersionsMarkdown(html) }
+  const readFixture = (file, what) => {
+    notice(`notice: ${distributor} ${what} fixture: ${path.relative(process.cwd(), file)}`)
+    return fs.readFileSync(file, 'utf8')
+  }
+  const fixturePath = options.fixtures ? findDistributorFixture(options.fixtures, distributor) : undefined
+  const markdownUrl = config.sourceFetchUrl ?? config.sourceUrl
+  const markdown = {
+    url: fixturePath ?? markdownUrl,
+    load: async () => fixturePath ? readFixture(fixturePath, 'lifecycle') : fetchBody(markdownUrl, distributor, options.fetchImpl, { headers: { ...config.sourceHeaders } }),
+    parse: body => distributor === 'azure-ai-foundry'
+      ? parseAzureModelRetirementScheduleMarkdown(body, { now: options.now ?? new Date() })
+      : distributor === 'aws-bedrock' ? parseBedrockLifecycleMarkdownRows(body) : { records: parseVertexModelVersionsMarkdown(body) },
+  }
+  const pageParser = DISTRIBUTOR_PAGE_PARSERS[distributor]
+  const pageFixture = options.fixtures && config.pageFixture ? path.join(path.resolve(options.fixtures), config.pageFixture) : undefined
+  const pageUrl = pageParser && (options.fixtures ? pageFixture && fs.existsSync(pageFixture) && pageFixture : config.pageUrl)
+  const page = pageUrl && {
+    url: pageUrl,
+    load: async () => options.fixtures ? readFixture(pageUrl, 'page') : fetchBody(pageUrl, distributor, options.fetchImpl),
+    parse: pageParser,
+  }
+  const representations = await readPageSource({ via: `${distributor} lifecycle`, markdown, html: page, env: options.env ?? process.env, notice })
+  let parsed = representations.result
   if (distributor === 'aws-bedrock') {
     const cards = await loadBedrockCards(config, options)
     parsed = { ...mergeBedrockSources(parsed.records, cards.records), rows: parsed.rows, skipped: cards.skipped }
@@ -1785,5 +1804,6 @@ export async function loadDistributorSource(distributor = 'aws-bedrock', options
     ...config,
     fixturePath,
     ...parsed,
+    conflicts: [...representations.conflicts, ...conflicts],
   }
 }
