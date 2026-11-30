@@ -1758,7 +1758,7 @@ async function modelsApiCrossCheck(parsed, options, { via, label, unset, credent
   return { parsed }
 }
 
-// The HTML page parsers that pass on their live pages; Bedrock has none, and Azure waits until both its copies parse.
+// The HTML page parsers that pass on their live pages; Bedrock has none.
 const DISTRIBUTOR_PAGE_PARSERS = {
   'vertex-ai': body => ({ records: parseVertexModelVersionsHtml(body) }),
   'azure-ai-foundry': (body, options) => parseAzureModelRetirementScheduleHtml(body, { now: options.now ?? new Date() }),

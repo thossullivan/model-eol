@@ -16,8 +16,7 @@
 # Note: PRs opened with GITHUB_TOKEN do not trigger this repo's CI - add a
 # fine-grained PAT as MODEL_EOL_BOT_TOKEN if feed PRs should run checks.
 # Failures open or update one durable issue; the next successful check closes it.
-# A source that fails is held back: its committed entries stay, the healthy
-# sources still reach a feed PR, and the run ends failed so the issue opens.
+# A failed source is held back with its committed entries; the run still fails.
 
 name: feed-refresh
 
