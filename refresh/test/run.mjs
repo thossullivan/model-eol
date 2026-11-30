@@ -63,6 +63,7 @@ import {
   parseModelsResponse,
   parseOpenAIDeprecations,
   parseOpenAIDeprecationsMarkdown,
+  openAIMarkdownToHtml,
   parseOpenAIModels,
   stripComments,
 } from '../providers.mjs'
@@ -438,12 +439,14 @@ assert(cohereMarkdownToHtml(cohereMarkdown).includes('<li>\nEmbedding tasks alte
 assert(findFixture(fixtures, 'cohere', 'deprecations').endsWith('cohere-deprecations.md'), 'the Cohere deprecations fixture is the Markdown page')
 {
   const requested = []
-  const sources = await loadProviderSources(PROVIDERS.cohere, { env: {}, notice: () => {}, fetchImpl: async url => { requested.push(url); return new Response(cohereMarkdown) } })
+  const sources = await loadProviderSources(PROVIDERS.cohere, { env: {}, notice: () => {}, fetchImpl: async url => { requested.push(url); return new Response(url === PROVIDERS.cohere.deprecationsPageUrl ? cohereHtml : cohereMarkdown) } })
   assert(
     PROVIDERS.cohere.deprecationsFetchUrl === `${PROVIDERS.cohere.deprecationsUrl}.md`
-      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.cohere.deprecationsFetchUrl])
-      && JSON.stringify(sources.deprecations) === JSON.stringify(cohereParsed),
-    'Cohere deprecations are fetched from the Markdown copy and cite the human page',
+      && PROVIDERS.cohere.deprecationsPageUrl === PROVIDERS.cohere.deprecationsUrl
+      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.cohere.deprecationsFetchUrl, PROVIDERS.cohere.deprecationsPageUrl])
+      && JSON.stringify(sources.deprecations) === JSON.stringify(cohereParsed)
+      && !sources.sourceConflicts.length,
+    'Cohere deprecations are fetched from the Markdown copy, cross-checked against the HTML page, and cite the human page',
   )
 }
 assert(parseRefreshArgs(['--provider', 'cohere']).providers.join() === 'cohere' && parseRefreshArgs([]).providers.includes('cohere') && usage().includes('mistral|cohere|all'), 'refresh selects Cohere explicitly and through all, and documents its usage')
@@ -556,10 +559,11 @@ const mistralSources = await loadProviderSources(PROVIDERS.mistral, { fixtures, 
 assert(mistralNotices.filter(message => message.startsWith('notice: mistral skipped ')).length === 3 && mistralExpectedSkipped.every(row => mistralNotices.some(message => message.includes(row.model) && message.includes('version not listed'))), 'Mistral emits one named notice for each skipped row')
 {
   const requested = []
-  const sources = await loadProviderSources(PROVIDERS.mistral, { env: {}, notice: () => {}, now: mistralNow, fetchImpl: async url => { requested.push(url); return new Response(mistralMarkdown) } })
+  const sources = await loadProviderSources(PROVIDERS.mistral, { env: {}, notice: () => {}, now: mistralNow, fetchImpl: async url => { requested.push(url); return url === PROVIDERS.mistral.deprecationsPageUrl ? new Response('gone', { status: 404 }) : new Response(mistralMarkdown) } })
   assert(
     PROVIDERS.mistral.deprecationsFetchUrl === `${PROVIDERS.mistral.deprecationsUrl}.md`
-      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.mistral.deprecationsFetchUrl])
+      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.mistral.deprecationsFetchUrl, PROVIDERS.mistral.deprecationsPageUrl])
+      && sources.sourceConflicts.map(conflict => conflict.reason).join() === 'html-failed'
       && JSON.stringify(sources.deprecations) === JSON.stringify(mistralParsed.records)
       && sources.deprecations.every(record => record.source === PROVIDERS.mistral.deprecationsUrl),
     'Mistral deprecations are fetched from the Markdown copy and cite the human page',
@@ -1048,6 +1052,7 @@ const anthropicApiLoad = async (pages, { notices = [], requests = [], env = {} }
     const text = body => ({ ok: true, status: 200, text: async () => body })
     if (parsed.hostname === 'api.anthropic.com') return typeof pages === 'function' ? pages() : text(pages[parsed.searchParams.get('after_id') ?? ''])
     if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return text(anthropicMarkdown)
+    if (url === PROVIDERS.anthropic.deprecationsPageUrl) return text(anthropicMarkdownToHtml(anthropicMarkdown))
     if (url === PROVIDERS.anthropic.aliasesUrl) return text(anthropicIndex)
     return text(anthropicModelMarkdown(url))
   },
@@ -3173,12 +3178,13 @@ const anthropicKeyless = await loadProviderSources(PROVIDERS.anthropic, {
   fetchImpl: async (url, options) => {
     anthropicKeylessRequests.push({ url, options })
     if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return responseFor(anthropicMarkdown)
+    if (url === PROVIDERS.anthropic.deprecationsPageUrl) return responseFor(anthropicMarkdownToHtml(anthropicMarkdown))
     if (url === PROVIDERS.anthropic.aliasesUrl) return responseFor(`${anthropicIndex}\n${anthropicIndex}`)
     strictAssert.ok(anthropicModelUrls.includes(url))
     return responseFor(anthropicModelMarkdown(url))
   },
 })
-assert(anthropicKeyless.currentIds === null && !anthropicKeyless.endpointAvailable && JSON.stringify(anthropicKeyless.currentModels) === JSON.stringify(anthropicPageModels) && anthropicKeylessRequests.length === 15, 'keyless Anthropic refresh reads the index and every unique model page')
+assert(anthropicKeyless.currentIds === null && !anthropicKeyless.endpointAvailable && JSON.stringify(anthropicKeyless.currentModels) === JSON.stringify(anthropicPageModels) && anthropicKeylessRequests.length === 16, 'keyless Anthropic refresh reads both deprecations representations, the index, and every unique model page')
 assert(anthropicKeylessRequests.every(({ options }) => options.signal instanceof AbortSignal && options.headers['accept-language'] === 'en' && !options.headers['x-api-key']), 'Anthropic index and page requests use bounded fetches without credentials')
 assert(!anthropicKeylessRequests.some(({ url }) => new URL(url).hostname === 'api.anthropic.com') && JSON.stringify(anthropicKeyless.deprecations) === JSON.stringify(anthropicEntries) && !anthropicKeyless.sourceConflicts.length, 'keyless Anthropic refresh never calls the models API and reports no lifecycle conflicts')
 strictAssert.deepEqual(anthropicKeylessNotices, ['notice: ANTHROPIC_API_KEY is unset; skipping anthropic models endpoint and preserving committed entries'])
@@ -3195,6 +3201,7 @@ for (const [index, expectedPages, diagnostic] of [
       env: {}, notice: () => {},
       fetchImpl: async url => {
         if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return responseFor(anthropicMarkdown)
+        if (url === PROVIDERS.anthropic.deprecationsPageUrl) return responseFor(anthropicMarkdownToHtml(anthropicMarkdown))
         if (url === PROVIDERS.anthropic.aliasesUrl) return responseFor(index)
         pageCalls++
         return responseFor(anthropicTestTable(`| Claude API | \`claude-test-${pageCalls}\` |`))
@@ -3208,6 +3215,7 @@ for (const failure of ['HTTP', 'empty', 'oversized-header', 'oversized-stream'])
     env: {}, notice: () => {},
     fetchImpl: async url => {
       if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return responseFor(anthropicMarkdown)
+      if (url === PROVIDERS.anthropic.deprecationsPageUrl) return responseFor(anthropicMarkdownToHtml(anthropicMarkdown))
       if (url === PROVIDERS.anthropic.aliasesUrl) return responseFor(anthropicTestUrl)
       if (failure === 'HTTP') return { ok: false, status: 503 }
       if (failure === 'empty') return responseFor('')
@@ -3218,11 +3226,11 @@ for (const failure of ['HTTP', 'empty', 'oversized-header', 'oversized-stream'])
   assert(true, `Anthropic page loading fails closed on ${failure}`)
 }
 const boundedPublishers = {
-  openai: { env: { OPENAI_API_KEY: 'fixture-key' }, html: openaiMarkdown, credential: 'Authorization' },
-  anthropic: { env: { ANTHROPIC_API_KEY: 'fixture-key', MODEL_EOL_CROSS_CHECKS: 'strict' }, html: anthropicMarkdown, credential: 'x-api-key' },
+  openai: { env: { OPENAI_API_KEY: 'fixture-key' }, html: openaiMarkdown, page: openAIMarkdownToHtml(openaiMarkdown), credential: 'Authorization' },
+  anthropic: { env: { ANTHROPIC_API_KEY: 'fixture-key', MODEL_EOL_CROSS_CHECKS: 'strict' }, html: anthropicMarkdown, page: anthropicMarkdownToHtml(anthropicMarkdown), credential: 'x-api-key' },
   google: { env: { GEMINI_API_KEY: 'fixture-key' }, html: googleMarkdown, credential: 'x-goog-api-key' },
   mistral: { env: { MISTRAL_API_KEY: 'fixture-key' }, html: mistralMarkdown, credential: 'Authorization' },
-  cohere: { env: { COHERE_API_KEY: 'fixture-key' }, html: cohereMarkdown, credential: 'Authorization' },
+  cohere: { env: { COHERE_API_KEY: 'fixture-key' }, html: cohereMarkdown, page: cohereMarkdownToHtml(cohereMarkdown), credential: 'Authorization' },
 }
 const isModelsUrl = (publisher, url) => {
   const expected = new URL(PROVIDERS[publisher].modelsUrl)
@@ -3231,9 +3239,11 @@ const isModelsUrl = (publisher, url) => {
 }
 const deprecationsPageUrl = publisher => PROVIDERS[publisher].deprecationsFetchUrl ?? PROVIDERS[publisher].deprecationsUrl
 const boundedResponse = (publisher, url, override) => {
-  const page = isModelsUrl(publisher, url) ? 'models' : url === deprecationsPageUrl(publisher) ? 'deprecations' : 'anthropic-page'
+  const htmlPage = url === PROVIDERS[publisher].deprecationsPageUrl
+  const page = isModelsUrl(publisher, url) ? 'models' : url === deprecationsPageUrl(publisher) || htmlPage ? 'deprecations' : 'anthropic-page'
   if (override?.[page]) return override[page]()
   if (page === 'models') return new Response(fs.readFileSync(path.join(fixtures, `${publisher}-models.json`), 'utf8'))
+  if (htmlPage) return boundedPublishers[publisher].page ? new Response(boundedPublishers[publisher].page) : new Response('no page', { status: 404 })
   if (page === 'deprecations') return new Response(boundedPublishers[publisher].html)
   return new Response(url === PROVIDERS.anthropic.aliasesUrl ? anthropicIndex : anthropicModelMarkdown(url))
 }
@@ -3297,7 +3307,7 @@ for (const page of ['deprecations', 'models']) {
 }
 const vertexRequests = []
 await loadDistributorSource('vertex-ai', { fetchImpl: async (url, options) => { vertexRequests.push(options); return new Response(fs.readFileSync(path.join(fixtures, 'vertex-model-versions.md'), 'utf8')) }, notice: () => {} })
-assert(vertexRequests.length === 1 && vertexRequests[0].redirect === 'manual', 'uncredentialed distributor pages still follow redirects, hop by hop')
+assert(vertexRequests.length === 2 && vertexRequests.every(request => request.redirect === 'manual'), 'uncredentialed distributor pages, Markdown copy and HTML page, still follow redirects, hop by hop')
 let redirectReason = ''
 try {
   await loadBounded('google', async url => {
@@ -3449,6 +3459,7 @@ const cohereAuthenticated = await loadProviderSources(PROVIDERS.cohere, {
   fetchImpl: async (url, options) => {
     cohereRequests.push({ url: new URL(url), headers: options.headers })
     if (url === PROVIDERS.cohere.deprecationsFetchUrl) return responseFor(cohereMarkdown)
+    if (url === PROVIDERS.cohere.deprecationsPageUrl) return responseFor(cohereMarkdownToHtml(cohereMarkdown))
     if (new URL(url).searchParams.get('page_token')) {
       return responseFor(JSON.stringify({ models: [
         { name: 'command-a-03-2025', is_deprecated: false },
@@ -3462,7 +3473,7 @@ const cohereAuthenticated = await loadProviderSources(PROVIDERS.cohere, {
     ], next_page_token: 'page two+/=' }))
   },
 })
-assert(cohereRequests.length === 3 && cohereRequests.slice(0, 2).every(request => request.headers.Authorization === 'Bearer fixture-key' && request.url.searchParams.get('page_size') === '1000') && !Object.hasOwn(cohereRequests[2].headers, 'Authorization') && cohereRequests.every(request => request.headers['accept-language'] === 'en'), 'Cohere sends Bearer credentials only to paginated models requests and requests English documents')
+assert(cohereRequests.length === 4 && cohereRequests.slice(0, 2).every(request => request.headers.Authorization === 'Bearer fixture-key' && request.url.searchParams.get('page_size') === '1000') && cohereRequests.slice(2).every(request => !Object.hasOwn(request.headers, 'Authorization')) && cohereRequests.every(request => request.headers['accept-language'] === 'en'), 'Cohere sends Bearer credentials only to paginated models requests and requests English documents')
 assert(cohereRequests[0].url.searchParams.get('page_token') === null && cohereRequests[1].url.searchParams.get('page_token') === 'page two+/=' && cohereAuthenticated.currentIds.length === 4, 'Cohere follows encoded page_token values and deduplicates ids across pages')
 const cohereAuthenticatedFeed = mergeFeed(cohereSeed, { ...cohereAuthenticated, provider: PROVIDERS.cohere }).feed
 assert(cohereAuthenticatedFeed.models.find(model => model.id === 'command-r-03-2024')?.shutdown === undefined && !cohereAuthenticatedFeed.models.find(model => model.id === 'cohere-live-undated')?.announced && !cohereAuthenticatedFeed.models.find(model => model.id === 'cohere-live-undated')?.shutdown && !cohereAuthenticatedFeed.models.some(model => model.id === 'command-r'), 'Cohere ignores endpoint dates and resolves endpoint aliases through page records')
@@ -3473,7 +3484,7 @@ const cohereKeyless = await loadProviderSources(PROVIDERS.cohere, {
   fetchImpl: async url => { cohereKeylessRequests.push(url); return responseFor(cohereMarkdown) },
 })
 const cohereKeylessFeed = mergeFeed(cohereMerged.feed, { ...cohereKeyless, provider: PROVIDERS.cohere }).feed
-assert(cohereKeyless.currentIds === null && !cohereKeyless.endpointAvailable && cohereKeylessRequests.join() === PROVIDERS.cohere.deprecationsFetchUrl && cohereKeylessFeed.models.length === cohereMerged.feed.models.length && cohereKeylessFeed.models.find(model => model.id === 'command-r-03-2024')?.aliases?.join() === 'command-r', 'keyless Cohere refresh uses only the page and preserves committed models and aliases')
+assert(cohereKeyless.currentIds === null && !cohereKeyless.endpointAvailable && cohereKeylessRequests.join() === [PROVIDERS.cohere.deprecationsFetchUrl, PROVIDERS.cohere.deprecationsPageUrl].join() && cohereKeylessFeed.models.length === cohereMerged.feed.models.length && cohereKeylessFeed.models.find(model => model.id === 'command-r-03-2024')?.aliases?.join() === 'command-r', 'keyless Cohere refresh uses only the public pages and preserves committed models and aliases')
 for (const mode of ['http', 'malformed', 'cycle', 'cap']) {
   let calls = 0
   let reason = ''
@@ -3506,7 +3517,7 @@ const mistralAuthenticated = await loadProviderSources(PROVIDERS.mistral, {
     return responseFor(url === PROVIDERS.mistral.modelsUrl ? JSON.stringify(mistralEndpointBody) : mistralMarkdown)
   },
 })
-assert(mistralRequests.length === 2 && mistralRequests[0].headers.Authorization === 'Bearer fixture-key' && !Object.hasOwn(mistralRequests[1].headers, 'Authorization') && mistralRequests.every(request => request.headers['accept-language'] === 'en'), 'Mistral sends Bearer auth only to its models endpoint')
+assert(mistralRequests.length === 3 && mistralRequests[0].headers.Authorization === 'Bearer fixture-key' && mistralRequests.slice(1).every(request => !Object.hasOwn(request.headers, 'Authorization')) && mistralRequests.every(request => request.headers['accept-language'] === 'en'), 'Mistral sends Bearer auth only to its models endpoint')
 const mistralAuthenticatedFeed = mergeFeed(mistralSeed, { ...mistralAuthenticated, provider: PROVIDERS.mistral }).feed
 const mistralCurrent = mistralAuthenticatedFeed.models.find(model => model.id === 'mistral-fixture-current')
 assert(mistralAuthenticatedFeed.models.find(model => model.id === 'mistral-medium-2508')?.shutdown === '2026-08-31' && mistralCurrent?.aliases?.includes('mistral-fixture-latest') && !mistralCurrent?.announced && !mistralCurrent?.shutdown, 'Mistral uses endpoint data only for current ids and aliases, never lifecycle dates')
@@ -3520,7 +3531,7 @@ const mistralKeyless = await loadProviderSources(PROVIDERS.mistral, {
   },
 })
 const mistralKeylessFeed = mergeFeed(mistralMerged.feed, { ...mistralKeyless, provider: PROVIDERS.mistral }).feed
-assert(mistralKeyless.currentIds === null && !mistralKeyless.endpointAvailable && mistralKeylessRequests.join() === PROVIDERS.mistral.deprecationsFetchUrl && mistralKeylessFeed.models.find(model => model.id === 'mistral-medium-2508')?.aliases?.includes('mistral-medium-latest'), 'keyless Mistral refresh reads only the public page and preserves committed aliases')
+assert(mistralKeyless.currentIds === null && !mistralKeyless.endpointAvailable && mistralKeylessRequests.join() === [PROVIDERS.mistral.deprecationsFetchUrl, PROVIDERS.mistral.deprecationsPageUrl].join() && mistralKeylessFeed.models.find(model => model.id === 'mistral-medium-2508')?.aliases?.includes('mistral-medium-latest'), 'keyless Mistral refresh reads only the public pages and preserves committed aliases')
 for (const aliases of ['not-an-array', ['bad alias'], [42]]) {
   let reason = ''
   try {
@@ -4932,7 +4943,7 @@ reviewTest('Markdown source: an OpenAI page that is empty, has no pipe table, or
   const sources = await loadProviderSources(PROVIDERS.openai, { env: {}, notice: () => {}, fetchImpl: async url => { requested.push(url); return responseFor(openaiMarkdown) } })
   assert(
     PROVIDERS.openai.deprecationsFetchUrl === `${PROVIDERS.openai.deprecationsUrl}.md`
-      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.openai.deprecationsFetchUrl])
+      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.openai.deprecationsFetchUrl, PROVIDERS.openai.deprecationsPageUrl])
       && sources.deprecations.length === openaiMdParse(openaiMarkdown).length
       && sources.deprecations.every(record => record.source === PROVIDERS.openai.deprecationsUrl),
     'OpenAI deprecations are fetched from the Markdown copy and cite the human page',
