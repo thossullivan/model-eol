@@ -55,6 +55,9 @@ const assertExpectedContract = ({ expectedDir, health, publication }) => {
   if (!shaPattern.test(health.refresh_commit ?? '')) throw new Error('expected health has an invalid refresh_commit')
   if (!shaPattern.test(health.published_commit ?? '')) throw new Error('expected health has an invalid published_commit')
   if (!/^\d{4}-\d{2}-\d{2}T/.test(health.last_checked ?? '')) throw new Error('expected health has an invalid last_checked')
+  if (!Array.isArray(health.held_back) || !health.held_back.every(source => typeof source === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(source)) || new Set(health.held_back).size !== health.held_back.length) {
+    throw new Error('expected health has an invalid held_back list')
+  }
   if (publication.schema !== 'model-eol/publication@0.1') throw new Error(`expected publication schema is ${publication.schema}`)
   if (publication.published_commit !== health.published_commit) throw new Error('expected index and health published commits differ')
   if (JSON.stringify(publication.feeds) !== JSON.stringify(health.feeds)) throw new Error('expected index and health feed records differ')

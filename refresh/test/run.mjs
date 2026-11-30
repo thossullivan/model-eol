@@ -70,7 +70,7 @@ import {
 import { compareFeeds, renderSemanticDiff } from '../diff.mjs'
 import { MAX_REDIRECTS, SOURCE_FETCH_DEADLINE_MS, credentialHeaderNames, fetchBoundedBody } from '../fetch.mjs'
 import { PARTIAL_EXIT_CODE, parseRefreshArgs, sourceFailureError, usage, validateGeneratedFeeds } from '../refresh.mjs'
-import { heldBackMarkdown, invocationOutcome, readRefreshReport, refreshOutcome } from '../../scripts/feed-refresh-outcome.mjs'
+import { driftMarkdown, fenceFor, heldBackDrift, heldBackMarkdown, invocationOutcome, readRefreshReport, refreshOutcome } from '../../scripts/feed-refresh-outcome.mjs'
 import { validateFeed } from '../../lib/validate-feed.mjs'
 import { lifecycleFor } from '../../lib/feeds.mjs'
 import { classifyFeedReleasePaths } from '../../scripts/feed-release-guard.mjs'
@@ -3930,8 +3930,8 @@ assert(Object.keys(mixedOutputs).every(publisher => mixedOutputs[publisher].gene
 assert(Object.keys(mixedOutputs).some(publisher => !mixedChanged(publisher)), 'mixed distributor write leaves at least one publisher feed semantically unchanged')
 
 const refreshWorkflow = fs.readFileSync(path.join(root, '.github/workflows/feed-refresh.yml'), 'utf8')
-for (const [output, file] of [['providers', 'provider-diff.md'], ['distributors', 'distributor-diff.md']]) {
-  assert(refreshWorkflow.includes(`if [ "\${{ steps.check.outputs.${output} }}" = "3" ] || [ "\${{ steps.check.outputs.${output} }}" = "4" ] || grep -q '^## Source conflicts$' ${file}; then cat ${file};`), `workflow includes ${file} for changes, partial checks, and source conflicts`)
+for (const [output, file] of [['provider_changed', 'provider-write-diff.md'], ['distributor_changed', 'distributor-write-diff.md']]) {
+  assert(refreshWorkflow.includes(`if [ "\${{ steps.written.outputs.${output} }}" = "true" ] || grep -q '^## Source conflicts$' ${file}; then cat ${file};`), `the PR body takes ${file} from the regeneration when it changed something or has source conflicts`)
 }
 const sourceCheckWorkflow = fs.readFileSync(path.join(root, '.github/workflows/source-check.yml'), 'utf8')
 const workflowStep = (text, name) => {
@@ -3943,12 +3943,14 @@ reviewTest('feed-refresh workflow: partial refresh flow', () => {
   for (const [step, command] of [
     ['Check provider sources for changes', 'node refresh/refresh.mjs --check --allow-partial --report provider-check.json'],
     ['Check distributor sources for changes', 'node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --check --allow-partial --report distributor-check.json'],
-    ['Regenerate provider feeds', 'node refresh/refresh.mjs --allow-partial --report provider-write.json'],
-    ['Regenerate distributor feeds', 'node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --allow-partial --report distributor-write.json'],
+    ['Regenerate provider feeds', 'node refresh/refresh.mjs --allow-partial --report provider-write.json > provider-write-diff.md'],
+    ['Regenerate distributor feeds', 'node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --allow-partial --report distributor-write.json > distributor-write-diff.md'],
   ]) strictAssert.ok(workflowStep(refreshWorkflow, step).includes(command), step)
   strictAssert.ok(workflowStep(refreshWorkflow, 'Decide whether the feeds changed').includes('node scripts/feed-refresh-outcome.mjs --stage check'))
-  strictAssert.ok(workflowStep(refreshWorkflow, 'Confirm what the regeneration wrote').includes('node scripts/feed-refresh-outcome.mjs --stage write'))
+  const confirm = workflowStep(refreshWorkflow, 'Confirm what the regeneration wrote')
+  strictAssert.ok(confirm.includes('node scripts/feed-refresh-outcome.mjs --stage write') && confirm.includes('cp held-back.json held-back-check.json') && confirm.includes('--check-held-back held-back-check.json'))
   strictAssert.ok(workflowStep(refreshWorkflow, 'Open feed refresh PR').includes('if [ -s held-back.md ]; then echo; cat held-back.md; fi'))
+  strictAssert.ok(!/cat (?:provider|distributor)-diff\.md/.test(workflowStep(refreshWorkflow, 'Open feed refresh PR')), 'the PR body never reuses a check-time diff')
   strictAssert.ok(workflowStep(refreshWorkflow, 'Create byte-exact refresh receipt').includes('--held-back-file held-back.json'))
   for (const step of ['Create byte-exact refresh receipt', 'Upload refresh receipt', 'Record successful refresh check']) {
     strictAssert.ok(workflowStep(refreshWorkflow, step).includes("if: success() && (steps.check.outputs.changed == 'true' || steps.check.outputs.partial != 'true')"), step)
@@ -4164,8 +4166,9 @@ assert(releaseWorkflow.includes('npm install -g npm@11.6.4') && releaseWorkflow.
 assert(releaseWorkflow.includes('npm pack --json --ignore-scripts') && releaseWorkflow.includes('verifyPackageIntegrity') && releaseWorkflow.includes('--expected-integrity "$RELEASE_INTEGRITY"'), 'release publication hashes exact tag bytes, publishes that tarball, and verifies registry integrity')
 assert(releaseWorkflow.includes('gh api --paginate --slurp') && releaseWorkflow.includes('node scripts/github-release-state.mjs') && releaseWorkflow.includes('isDraft !== false') && !releaseWorkflow.includes('if gh release view'), 'release existence lookup fails closed and accepts only a published stable GitHub release')
 const publicWorkflow = fs.readFileSync(path.join(root, '.github/workflows/public-contract.yml'), 'utf8')
-assert(publicWorkflow.includes('no successful feed-refresh receipt matches every feed currently on main') && publicWorkflow.includes('successful receipt-era refresh run $run_id has no downloadable receipt') && publicWorkflow.includes('refusing stale receipt fallback'), 'public contract advances only from the newest valid receipt and fails closed on missing or mismatching receipt-era artifacts')
-assert(publicWorkflow.includes('.status, .conclusion') && !publicWorkflow.includes('--status success') && publicWorkflow.includes('refusing fallback until a newer refresh succeeds'), 'newer failed, queued, or in-progress receipt-era refreshes block fallback to older clean receipts')
+const receiptResolver = fs.readFileSync(path.join(root, 'scripts/resolve-refresh-receipt.mjs'), 'utf8')
+assert(publicWorkflow.includes('node scripts/resolve-refresh-receipt.mjs') && receiptResolver.includes('no successful or held-back feed-refresh receipt matches every feed currently on main') && receiptResolver.includes('has no downloadable receipt; refusing fallback') && receiptResolver.includes('refusing stale receipt fallback'), 'public contract advances only from the newest valid receipt and fails closed on missing or mismatching receipt-era artifacts')
+assert(publicWorkflow.includes('--json databaseId,headSha,url,status,conclusion') && !publicWorkflow.includes('--status success') && receiptResolver.includes('refusing fallback until a newer refresh succeeds'), 'newer failed, queued, or in-progress receipt-era refreshes block fallback to older clean receipts unless a failed run carries a held-back marker')
 assert(publicWorkflow.includes('.isCrossRepository == false') && publicWorkflow.includes('startswith("feed-refresh/")') && publicWorkflow.includes('refusing to advance last_checked') && publicWorkflow.includes('pull-requests: read'), 'an unresolved same-repository material-change PR prevents later clean receipts without trusting fork branch names')
 assert(publicWorkflow.includes('Confirm this refresh event has not been superseded') && publicWorkflow.includes('it cannot roll the public contract back'), 'a delayed workflow_run event cannot deploy an older matching receipt after a newer refresh')
 assert(['lib/cli.mjs', 'lib/receipts.mjs', 'lib/validate-document.mjs', 'lib/validate-feed.mjs', 'refresh/diff.mjs'].every(file => publicWorkflow.includes(`- '${file}'`)), 'public contract redeploys when any transitive build dependency changes')
@@ -4382,7 +4385,8 @@ reviewTest('refresh outcome: each invocation state follows from its exit code an
     ['x', report('ok', ['openai'], [])],
   ]) strictAssert.equal(invocationOutcome('provider', code, document, 'check').state, 'fatal', `${code} ${JSON.stringify(document)}`)
   const ok = invocationOutcome('distributor', '0', report('ok', ['vertex-ai'], []), 'check')
-  strictAssert.deepEqual(refreshOutcome([ok, ok]), { status: 'healthy', changed: false, partial: false, heldBack: [], reasons: [] })
+  const changedProvider = invocationOutcome('provider', '3', report('ok', ['openai'], []), 'check')
+  strictAssert.deepEqual(refreshOutcome([changedProvider, ok]), { status: 'healthy', changed: true, changedBy: { provider: true, distributor: false }, partial: false, heldBack: [], reasons: [] })
   strictAssert.equal(refreshOutcome([invocationOutcome('provider', '1', report('failed', [], ['openai']), 'check'), ok]).status, 'partial')
   strictAssert.equal(refreshOutcome([invocationOutcome('provider', '9', null, 'check'), invocationOutcome('distributor', '4', report('partial', ['vertex-ai'], ['aws-bedrock']), 'check')]).status, 'failed')
 })
@@ -4391,6 +4395,59 @@ reviewTest('refresh outcome: the held-back markdown fences each error so it cann
   strictAssert.equal(heldBackMarkdown([]), '')
   const markdown = heldBackMarkdown([{ source: 'mistral', error: 'bad row\n~~~~\n@someone ~~~~~ end' }])
   strictAssert.ok(markdown.includes('- `mistral`\n\n~~~~~~text\nbad row\n~~~~\n@someone ~~~~~ end\n~~~~~~\n'), markdown)
+})
+
+reviewTest('refresh outcome: a source that changes state between the check and the regeneration is reported in both directions', () => {
+  const held = (...sources) => sources.map(source => ({ source, error: `${source} broke` }))
+  strictAssert.deepEqual(heldBackDrift(held('openai'), []), { recovered: ['openai'], newlyHeld: [] })
+  strictAssert.deepEqual(heldBackDrift([], held('mistral')), { recovered: [], newlyHeld: ['mistral'] })
+  strictAssert.deepEqual(heldBackDrift(held('openai', 'mistral'), held('mistral', 'azure-ai-foundry')), { recovered: ['openai'], newlyHeld: ['azure-ai-foundry'] })
+  strictAssert.deepEqual(heldBackDrift(held('mistral'), held('mistral')), { recovered: [], newlyHeld: [] })
+  strictAssert.equal(driftMarkdown({ recovered: [], newlyHeld: [] }), '')
+  const both = driftMarkdown({ recovered: ['openai'], newlyHeld: ['azure-ai-foundry'] })
+  strictAssert.ok(both.startsWith('## Sources that changed state between the check and the regeneration') && both.includes('so this PR refreshes them: `openai`.') && both.includes('so this PR holds them back: `azure-ai-foundry`.'), both)
+  strictAssert.equal(fenceFor('no tildes'), '~~~~')
+  strictAssert.equal(fenceFor('a ~~~~~ b ~~ c'), '~~~~~~')
+})
+
+reviewTest('refresh outcome CLI: the write stage compares the held-back sources with the check and fails nothing itself', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-drift-'))
+  try {
+    const write = (file, value) => fs.writeFileSync(path.join(dir, file), typeof value === 'string' ? value : JSON.stringify(value))
+    const report = (status, refreshed, held, changed) => ({ status, check: false, written: status !== 'failed', changed, refreshed, held_back: held.map(source => ({ source, error: `${source} broke` })) })
+    const runWrite = (name, providerCode, providerReport, checkHeldBack) => {
+      write(`${name}-provider.json`, providerReport)
+      write(`${name}-distributor.json`, report('ok', ['vertex-ai'], [], false))
+      write(`${name}-check-held-back.json`, checkHeldBack)
+      const output = path.join(dir, `${name}-output.txt`)
+      const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'feed-refresh-outcome.mjs'), '--stage', 'write',
+        '--provider-code', String(providerCode), '--provider-report', path.join(dir, `${name}-provider.json`),
+        '--distributor-code', '0', '--distributor-report', path.join(dir, `${name}-distributor.json`),
+        '--check-held-back', path.join(dir, `${name}-check-held-back.json`),
+        '--held-back-json', path.join(dir, `${name}-held-back.json`), '--held-back-markdown', path.join(dir, `${name}-held-back.md`),
+        '--github-output', output], { encoding: 'utf8' })
+      const outputs = fs.existsSync(output) ? Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])) : {}
+      const markdown = fs.existsSync(path.join(dir, `${name}-held-back.md`)) ? fs.readFileSync(path.join(dir, `${name}-held-back.md`), 'utf8') : ''
+      return { ...result, outputs, markdown }
+    }
+    const recovered = runWrite('recovered', 0, report('ok', ['openai', 'anthropic'], [], true), [{ source: 'openai', error: 'HTTP 503' }])
+    strictAssert.equal(recovered.status, 0, recovered.stderr)
+    strictAssert.deepEqual([recovered.outputs.status, recovered.outputs.partial, recovered.outputs.drift, recovered.outputs.recovered, recovered.outputs.newly_held, recovered.outputs.provider_changed, recovered.outputs.distributor_changed], ['healthy', 'false', 'true', 'openai', '', 'true', 'false'])
+    strictAssert.ok(recovered.markdown.includes('so this PR refreshes them: `openai`.') && !recovered.markdown.includes('## Held back sources'), recovered.markdown)
+    strictAssert.equal(fs.readFileSync(path.join(dir, 'recovered-held-back.json'), 'utf8'), '[]\n')
+    strictAssert.match(recovered.stderr, /failed at the check but read at the regeneration: openai/)
+    const newlyHeld = runWrite('newly-held', 4, report('partial', ['anthropic'], ['openai'], true), [])
+    strictAssert.equal(newlyHeld.status, 0, newlyHeld.stderr)
+    strictAssert.deepEqual([newlyHeld.outputs.status, newlyHeld.outputs.partial, newlyHeld.outputs.drift, newlyHeld.outputs.recovered, newlyHeld.outputs.newly_held], ['partial', 'true', 'true', '', 'openai'])
+    strictAssert.ok(newlyHeld.markdown.startsWith('## Held back sources') && newlyHeld.markdown.includes('so this PR holds them back: `openai`.'), newlyHeld.markdown)
+    const steady = runWrite('steady', 4, report('partial', ['anthropic'], ['openai'], true), [{ source: 'openai', error: 'still broken' }])
+    strictAssert.deepEqual([steady.outputs.partial, steady.outputs.drift], ['true', 'false'])
+    strictAssert.ok(!steady.markdown.includes('changed state'), steady.markdown)
+    const misused = spawnSync(process.execPath, [path.join(root, 'scripts', 'feed-refresh-outcome.mjs'), '--stage', 'check', '--provider-report', 'x', '--distributor-report', 'y', '--check-held-back', 'z'], { encoding: 'utf8' })
+    strictAssert.equal(misused.status, 2, misused.stderr)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 reviewTest('refresh outcome: a missing report reads as null and a malformed one is refused', () => {

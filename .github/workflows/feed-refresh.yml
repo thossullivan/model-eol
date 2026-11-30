@@ -151,7 +151,7 @@ jobs:
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
         run: |
           set +e
-          node refresh/refresh.mjs --allow-partial --report provider-write.json
+          node refresh/refresh.mjs --allow-partial --report provider-write.json > provider-write-diff.md
           echo "code=$?" >> "$GITHUB_OUTPUT"
 
       # Its own step, so the Azure token and the AWS key are in no other step's environment.
@@ -198,7 +198,7 @@ jobs:
           (
             azure_api_env
             bedrock_api_env
-            node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --allow-partial --report distributor-write.json
+            node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --allow-partial --report distributor-write.json > distributor-write-diff.md
           )
           echo "code=$?" >> "$GITHUB_OUTPUT"
           az logout > /dev/null 2>&1 || true
@@ -212,7 +212,7 @@ jobs:
           az logout > /dev/null 2>&1 || true
           rm -rf "${AZURE_CONFIG_DIR:-$HOME/.azure}" || true
 
-      # A source can fail between the check and the regeneration, so what was written decides the held-back list.
+      # What was written decides the held-back list; a source that changed state since the check fails the run.
       - name: Confirm what the regeneration wrote
         id: written
         if: steps.check.outputs.changed == 'true'
@@ -220,9 +220,12 @@ jobs:
           PROVIDERS: ${{ steps.provider-write.outputs.code }}
           DISTRIBUTORS: ${{ steps.distributor-write.outputs.code }}
         run: |
+          cat provider-write-diff.md distributor-write-diff.md
+          cp held-back.json held-back-check.json
           node scripts/feed-refresh-outcome.mjs --stage write \
             --provider-code "$PROVIDERS" --provider-report provider-write.json \
             --distributor-code "$DISTRIBUTORS" --distributor-report distributor-write.json \
+            --check-held-back held-back-check.json \
             --held-back-json held-back.json --held-back-markdown held-back.md \
             --github-output "$GITHUB_OUTPUT"
 
@@ -298,8 +301,8 @@ jobs:
             fi
             echo "Automated weekly refresh. Review the semantic diff - a broken parse reads as a nonsense diff, not silently wrong data."
             echo
-            if [ "${{ steps.check.outputs.providers }}" = "3" ] || [ "${{ steps.check.outputs.providers }}" = "4" ] || grep -q '^## Source conflicts$' provider-diff.md; then cat provider-diff.md; echo; fi
-            if [ "${{ steps.check.outputs.distributors }}" = "3" ] || [ "${{ steps.check.outputs.distributors }}" = "4" ] || grep -q '^## Source conflicts$' distributor-diff.md; then cat distributor-diff.md; fi
+            if [ "${{ steps.written.outputs.provider_changed }}" = "true" ] || grep -q '^## Source conflicts$' provider-write-diff.md; then cat provider-write-diff.md; echo; fi
+            if [ "${{ steps.written.outputs.distributor_changed }}" = "true" ] || grep -q '^## Source conflicts$' distributor-write-diff.md; then cat distributor-write-diff.md; fi
             if [ -s held-back.md ]; then echo; cat held-back.md; fi
           } > pr-body.md
           if [ "$reusing" = true ]; then
@@ -362,28 +365,64 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Failing here skips the recovery step and runs the failure report, so a partial refresh is never green.
+      # Written only when every earlier step passed and held-back sources are the only reason the run will fail.
+      - name: Record the held-back outcome
+        id: marker
+        if: success()
+        env:
+          MATERIAL_CHANGES: ${{ steps.check.outputs.changed }}
+          CHECK_PARTIAL: ${{ steps.check.outputs.partial }}
+          WRITE_PARTIAL: ${{ steps.written.outputs.partial }}
+          DRIFT: ${{ steps.written.outputs.drift }}
+          REFRESH_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if [ "$MATERIAL_CHANGES" = true ]; then partial=$WRITE_PARTIAL; else partial=$CHECK_PARTIAL; fi
+          if [ "$partial" != true ] || [ "$DRIFT" = true ]; then exit 0; fi
+          node scripts/feed-refresh-marker.mjs create --run-id "$RUN_ID" --refresh-sha "$REFRESH_SHA" \
+            --changed "${MATERIAL_CHANGES:-false}" --held-back-file held-back.json \
+            --out _refresh-outcome/feed-refresh-outcome.json
+          echo "recorded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload held-back outcome
+        if: success() && steps.marker.outputs.recorded == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: feed-refresh-outcome
+          path: _refresh-outcome/feed-refresh-outcome.json
+          if-no-files-found: error
+          overwrite: true
+
+      # Failing here skips the recovery step and runs the failure report, so a partial or inconsistent refresh is never green.
       - name: Fail the run for held-back sources
         if: success()
         env:
           MATERIAL_CHANGES: ${{ steps.check.outputs.changed }}
           CHECK_PARTIAL: ${{ steps.check.outputs.partial }}
           WRITE_PARTIAL: ${{ steps.written.outputs.partial }}
+          DRIFT: ${{ steps.written.outputs.drift }}
+          RECOVERED: ${{ steps.written.outputs.recovered }}
+          NEWLY_HELD: ${{ steps.written.outputs.newly_held }}
           PR_URL: ${{ steps.pr.outputs.url }}
         run: |
           if [ "$MATERIAL_CHANGES" = true ]; then partial=$WRITE_PARTIAL; else partial=$CHECK_PARTIAL; fi
-          if [ "$partial" != true ]; then exit 0; fi
+          if [ "$partial" != true ] && [ "$DRIFT" != true ]; then exit 0; fi
           {
             if [ -n "$PR_URL" ]; then
-              echo "The healthy sources were regenerated for review at $PR_URL."
+              echo "The regenerated feeds are up for review at $PR_URL."
             else
               echo "The healthy sources had no material feed changes, so no PR was opened and no receipt was written."
             fi
             echo
             cat held-back.md
           } >> "$GITHUB_STEP_SUMMARY"
-          touch held-back-run
-          echo "::error::Held back sources: $(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("held-back.json","utf8")).map(item => item.source).join(", "))')"
+          printf 'partial=%s\ndrift=%s\n' "$partial" "$DRIFT" > held-back-run
+          if [ "$partial" = true ]; then
+            echo "::error::Held back sources: $(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("held-back.json","utf8")).map(item => item.source).join(", "))')"
+          fi
+          if [ "$DRIFT" = true ]; then
+            echo "::error::Sources changed state between the check and the regeneration. Failed at the check, read at the regeneration: ${RECOVERED:-none}. Read at the check, failed at the regeneration: ${NEWLY_HELD:-none}."
+          fi
           exit 1
 
       - name: Resolve prior feed refresh failure
@@ -412,19 +451,29 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           JOB_STATUS: ${{ job.status }}
           PR_URL: ${{ steps.pr.outputs.url }}
+          RECOVERED: ${{ steps.written.outputs.recovered }}
+          NEWLY_HELD: ${{ steps.written.outputs.newly_held }}
           RUN_EVENT: ${{ github.event_name }}
           RUN_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Feed refresh automation failed"
+          # The fence is longer than any run of tildes in the text, so quoted page text cannot close it.
           stderr_tail() {
-            if [ -s "$1" ]; then printf '\n~~~~text\n'; tail -n 40 "$1"; printf '~~~~\n'; else printf '\n(no output)\n'; fi
+            local fence
+            if [ ! -s "$1" ]; then printf '\n(no output)\n'; return; fi
+            fence=$(tail -n 40 "$1" | { grep -o '~~*' || true; } | awk 'length($0) > n { n = length($0) } END { n = (n < 4 ? 4 : n + 1); while (i++ < n) s = s "~"; print s }')
+            printf '\n%stext\n' "$fence"
+            tail -n 40 "$1" | awk '{ print }'
+            printf '%s\n' "$fence"
           }
           {
-            if [ -f held-back-run ] && [ -n "$PR_URL" ]; then
+            if grep -qx 'partial=true' held-back-run 2> /dev/null && [ -n "$PR_URL" ]; then
               echo "The feed refresh held back at least one source. The healthy sources were regenerated for review at $PR_URL; every entry from a held-back source keeps its committed value and may now be stale."
-            elif [ -f held-back-run ]; then
+            elif grep -qx 'partial=true' held-back-run 2> /dev/null; then
               echo "The feed refresh held back at least one source, and the healthy sources had no material changes. Every entry from a held-back source keeps its committed value and may now be stale."
+            elif grep -qx 'drift=true' held-back-run 2> /dev/null; then
+              echo "Every source was read when the feeds were regenerated, but not every source was read at the check before it, so the run failed for a second look. The regenerated feeds are up for review at $PR_URL, and its diff comes from the regeneration."
             else
               echo "The feed freshness check failed. The committed feeds may now be stale."
             fi
@@ -435,6 +484,10 @@ jobs:
             echo "Commit: $RUN_SHA"
             echo
             echo "Inspect the failed step, repair the parser or workflow, then rerun feed-refresh from main."
+            if grep -qx 'drift=true' held-back-run 2> /dev/null; then
+              echo
+              echo "Sources that changed state between the check and the regeneration: failed at the check and read at the regeneration: ${RECOVERED:-none}; read at the check and failed at the regeneration: ${NEWLY_HELD:-none}."
+            fi
             if [ -s held-back.md ]; then echo; cat held-back.md; fi
             echo
             echo "Provider refresh check stderr:"

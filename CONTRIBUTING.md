@@ -160,6 +160,16 @@ which every source fails writes nothing. As a result, a feed's `generated`
 time is when that file last changed, not when every source in it was last
 read; [docs/FEEDS.md](docs/FEEDS.md) has the details.
 
+The Pages site follows partial refreshes too, so it doesn't fall behind npm
+during an outage. A failed refresh run counts for publication only when it
+uploaded a `feed-refresh-outcome` artifact, which the workflow writes only
+after every other step passed, so held-back sources are the only reason the
+run failed. Its receipt then has to match `main` exactly as a successful run's
+would. A run like that which changed nothing is stepped over, and every other
+failed, cancelled, or unfinished run still stops publication. The site's
+`health.json` lists the held-back sources, because `last_checked` is when the
+published run checked its sources, and it didn't read those.
+
 model-eol reports when a model stops answering and runs your eval command, but
 it doesn't evaluate models itself. The reasons are in
 [docs/DESIGN_EVAL_BOUNDARY.md](docs/DESIGN_EVAL_BOUNDARY.md). The eval command

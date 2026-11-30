@@ -99,7 +99,12 @@ Some details matter if you build a gate on this:
   the feeds exactly as written, held-back entries included, so `held_back`
   changes nothing about how a receipt verifies, and `verify` doesn't report it
   as a claim. Receipts written before the field existed have no `held_back`
-  and stay valid.
+  and stay valid. The Pages workflow publishes from a pending receipt with
+  `held_back` once its PR has merged and the receipt matches `main`, but only
+  together with the run's `feed-refresh-outcome` artifact, and the site's
+  `health.json` then names the held-back sources. The outcome artifact is a
+  workflow artifact, not a published schema; [FEEDS.md](FEEDS.md#the-public-site)
+  describes it and the rules for using it.
 - **Eval outcomes are not claims.** `verify` doesn't check `status`,
   `exit_code`, `report`, or `generated`, because an eval can't be rerun
   offline. A `verified` eval manifest is bound to the commit, plan, config, and
