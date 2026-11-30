@@ -37,7 +37,68 @@ nothing:
 
 A failed source doesn't hide the others. The run still reads every selected
 publisher and distributor, then fails with one error that lists each failed
-source and its message, and writes no feed and no diff.
+source and its message, and writes no feed and no diff. With `--allow-partial`
+the run holds the failed sources back instead; see
+[Partial refresh](#partial-refresh).
+
+## Partial refresh
+
+`--allow-partial` keeps one broken parser from freezing every feed. A failed
+source is held back and the healthy sources are refreshed:
+
+- A held-back publisher's feed is its committed feed. Its models, aliases, and
+  lifecycle fields keep their committed values. Distributors that were read in
+  the same run still merge into it, exactly as they merge into the committed
+  feed in a distributor-only run.
+- A held-back distributor is not merged at all, so every distribution with its
+  `via` stays exactly as committed: none is added, changed, or removed. The
+  Amazon feed, which only Bedrock writes, keeps its committed bytes.
+- The run prints the diff of the healthy sources, writes their feeds, prints
+  the usual `refresh failed for N sources:` error to stderr followed by a
+  `partial refresh: held back ...` line, and exits 4.
+- When every selected source fails, the run writes nothing, prints no diff,
+  and fails exactly as it does without the flag.
+- A generated feed that fails validation still stops the run and writes
+  nothing, because a feed file can hold data from several sources.
+
+The weekly refresh runs its provider and distributor invocations with the
+flag. The daily source check doesn't, so any failed source still fails it.
+
+`--report FILE` writes a JSON summary of the run, with or without
+`--allow-partial`. It is written when the run succeeds, holds sources back, or
+fails because of its sources. It is removed at the start of the run, so a run
+that stops for any other reason, such as a bad `MODEL_EOL_CROSS_CHECKS` value
+or a generated feed that fails validation, leaves no report at all. The weekly
+refresh treats a missing report as a failure.
+
+| Field | Meaning |
+|---|---|
+| `status` | `ok`, `partial` (some sources held back), or `failed` (source failures stopped the run). |
+| `check` | Whether the run was `--check`. |
+| `written` | Whether feeds were written to `--out`. |
+| `changed` | Whether the healthy sources changed any feed materially. |
+| `refreshed` | The sources that were read, in run order. |
+| `held_back` | `{ "source", "error" }` for each failed source, in run order. |
+
+Exit codes:
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every source was read. Without `--check`, the feeds were written. |
+| 1 | Failure. Nothing was written. A set of source failures that share another exit code (such as 2) keeps it. |
+| 2 | An unknown or malformed flag. |
+| 3 | `--check` only: every source was read and the feeds changed materially. |
+| 4 | `--allow-partial` only: at least one source was held back and at least one was read. Without `--check`, the healthy sources' feeds were written. The report's `changed` says whether they changed anything. |
+
+A source failure never exits 0, 3, or 4, whatever exit code its error carries.
+
+A partial refresh changes what a feed's `generated` timestamp means. It is the
+time of the last refresh that changed that file materially. It doesn't mean
+that every source contributing to the file was read at that time: a held-back
+publisher's file can get a new `generated` because a healthy distributor
+changed its distributions, while its own lifecycle fields are still what an
+earlier run read. A file whose data didn't change keeps its committed
+`generated`, so a held-back source alone never moves it.
 
 A few rows are skipped rather than stopping the run, and the sections below
 say which: OpenAI endpoint and product rows, Gemini cells without a usable ID,

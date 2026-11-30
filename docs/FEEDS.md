@@ -63,9 +63,26 @@ with the committed ones.
   and nobody has approved it or requested changes, the run updates that PR
   instead of opening another. `last_checked` doesn't move while a refresh PR is
   waiting to merge.
-- **Parse failure:** the run fails and opens or updates one issue. It never
-  writes a partial or guessed feed, and its error names every source that
-  failed, not only the first. The next successful run closes the issue.
+- **A source fails:** the run holds that source back and refreshes the others.
+  Every entry a held-back source supplies keeps its committed value: a held-back
+  publisher keeps its models and lifecycle dates, and a held-back distributor
+  keeps every distribution with its `via`, exactly as committed. If the
+  healthy sources changed something, the run still opens the refresh PR, and
+  the PR body lists each held-back source with its error. The run then fails,
+  so the README badge goes red, and opens or updates the "Feed refresh
+  automation failed" issue with the same errors. The next run in which every
+  source is read closes the issue. A run never writes a guessed entry.
+- **Every source fails, or the run fails for another reason** (an unexpected
+  exit code, a generated feed that fails validation): nothing is written, no
+  PR opens, and the run fails and reports to the same issue.
+
+A run that holds back a source writes a pending receipt only when it opened a
+refresh PR, and the receipt lists the held-back sources in `held_back`. A run
+that holds back a source and changes nothing writes no receipt, because a clean
+receipt would claim that every source was read. Because a run that held back a
+source fails, the Pages site doesn't advance `last_checked` from it, even after
+its PR is merged; the site catches up at the next run that reads every source.
+The npm package picks up the merged feeds as usual.
 
 Both workflows sign in to Azure with OpenID Connect (`azure/login`, pinned to
 the v3.1.0 commit, using the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
@@ -119,8 +136,8 @@ both workflows, whatever the setting, and so does a page that can't be read.
 
 [`source-check.yml`](../.github/workflows/source-check.yml) runs every day at
 04:47 UTC, so a broken parser shows up within a day instead of at the next
-Monday refresh. It runs the same two `--check` commands as the weekly refresh
-and then `node refresh/shapes.mjs --check`. A check that fails is retried
+Monday refresh. It runs the same two `--check` commands as the weekly refresh,
+without `--allow-partial`, so any source that fails fails the check, and then `node refresh/shapes.mjs --check`. A check that fails is retried
 once after a minute, and the second result counts. It writes nothing to the
 repository. A check that runs too long fails and is reported like any other
 failure, and a cancelled run reports nothing.
@@ -138,8 +155,14 @@ failure, and a cancelled run reports nothing.
 
 Neither issue gets a new comment while its findings stay the same.
 
-A feed's `generated` date changes only when its data changes. `last_checked`
-on the public site shows when the sources were last read. The refresh never
+A feed's `generated` date changes only when its data changes. It is the time of
+the last refresh that materially changed that file, not a promise that every
+source contributing to the file was read then. A held-back source can share a
+file with a healthy one, for example a held-back publisher whose models get new
+Vertex AI dates, so `generated` can move forward while some entries in the file
+still carry what an earlier run read. The refresh PR and the receipt's
+`held_back` say which sources those were. `last_checked` on the public site
+shows when every source was last read. The refresh never
 drops a model that is in a committed feed; a parser change that would do so
 stops the run.
 
@@ -171,6 +194,11 @@ node scripts/feed-changelog.mjs             # render the Atom changelog locally
 `--check` exits 0 when nothing material changed, 3 when something did, and 1
 on failure. `--fixtures DIR` runs against recorded pages instead of the
 network. That's what the tests use. Never commit feeds generated from fixtures.
+
+By default one failed source stops the whole run. `--allow-partial` holds the
+failed sources back instead and exits 4 (see
+[`refresh/README.md`](../refresh/README.md#partial-refresh)); the weekly refresh
+uses it, and the daily source check doesn't.
 
 ## The public site
 

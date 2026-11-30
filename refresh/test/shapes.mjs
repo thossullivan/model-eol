@@ -452,18 +452,34 @@ for (const name of ['source-check.yml', 'feed-refresh.yml']) {
 }
 
 test('the step that reads the split check exit codes treats a missing code as a failure', () => {
-  const runStep = (workflow, stepName, env) => {
+  const runStep = (workflow, stepName, env, files = {}) => {
     const step = workflowSteps(workflowFile(workflow)).find(candidate => candidate.name === stepName)
     const script = step.text.split('        run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n')
     const dir = fs.mkdtempSync(path.join(tempRoot, 'step-'))
     for (const file of ['provider-err.txt', 'distributor-err.txt']) fs.writeFileSync(path.join(dir, file), '')
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text)
+    for (const file of ['scripts/feed-refresh-outcome.mjs', 'lib/cli.mjs']) fs.cpSync(path.join(root, file), path.join(dir, file))
     const output = path.join(dir, 'output')
     const result = spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, ...env }, encoding: 'utf8' })
     return { status: result.status, output: fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : '' }
   }
-  const decide = (providers, distributors) => runStep('feed-refresh.yml', 'Decide whether the feeds changed', { PROVIDERS: providers, DISTRIBUTORS: distributors })
-  strictAssert.match(decide('0', '3').output, /^changed=true\n/)
-  strictAssert.match(decide('0', '0').output, /^changed=false\n/)
+  const checkReport = (code, kind) => {
+    const refreshed = kind === 'provider' ? ['openai'] : ['vertex-ai']
+    if (code === '0' || code === '3') return JSON.stringify({ status: 'ok', check: true, written: false, changed: code === '3', refreshed, held_back: [] })
+    if (code === '4') return JSON.stringify({ status: 'partial', check: true, written: false, changed: false, refreshed, held_back: [{ source: kind === 'provider' ? 'mistral' : 'azure-ai-foundry', error: 'broken' }] })
+    return null
+  }
+  const decide = (providers, distributors) => {
+    const files = {}
+    for (const [kind, code] of [['provider', providers], ['distributor', distributors]]) {
+      const report = checkReport(code, kind)
+      if (report) files[`${kind}-check.json`] = report
+    }
+    return runStep('feed-refresh.yml', 'Decide whether the feeds changed', { PROVIDERS: providers, DISTRIBUTORS: distributors }, files)
+  }
+  strictAssert.match(decide('0', '3').output, /^changed=true$/m)
+  strictAssert.match(decide('0', '0').output, /^changed=false$/m)
+  strictAssert.match(decide('4', '0').output, /^partial=true$/m)
   for (const [providers, distributors] of [['', '0'], ['0', ''], ['1', '0'], ['0', '2']]) strictAssert.equal(decide(providers, distributors).status, 1, `${providers}/${distributors}`)
   const summarise = (providers, distributors) => runStep('source-check.yml', 'Summarise the refresh checks', { PROVIDERS: providers, DISTRIBUTORS: distributors }).output
   strictAssert.equal(summarise('3', '0'), 'providers=3\ndistributors=0\nhealthy=true\n')

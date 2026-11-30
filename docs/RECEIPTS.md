@@ -7,7 +7,7 @@ without trusting the run that wrote it.
 | Receipt | `schema` value | Written by (artifact name) | What it binds |
 |---|---|---|---|
 | [Eval results manifest](https://thossullivan.github.io/model-eol/schema/0.1/model-eol.eval.schema.json) | `model-eol.eval/0.1` | `model-eol-bot evaluate` (`model-eol-eval-results`) | One pass, fail, or timeout result per migration, tied to the evaluated base commit, the plan digest, the eval settings digest, and each migration's feed digest. |
-| [Feed-refresh receipt](https://thossullivan.github.io/model-eol/schema/0.1/model-eol.feed-refresh-receipt.schema.json) | `model-eol/feed-refresh-receipt@0.1` | the weekly feed refresh (`feed-refresh-receipt`) | The run URL, the checked commit, and the check time, tied to the SHA-256 of every `feeds/*.json` file. A pending receipt also names the open feed PR. |
+| [Feed-refresh receipt](https://thossullivan.github.io/model-eol/schema/0.1/model-eol.feed-refresh-receipt.schema.json) | `model-eol/feed-refresh-receipt@0.1` | the weekly feed refresh (`feed-refresh-receipt`) | The run URL, the checked commit, and the check time, tied to the SHA-256 of every `feeds/*.json` file. A pending receipt also names the open feed PR, and lists any held-back sources in `held_back`. |
 | [npm release result](https://thossullivan.github.io/model-eol/schema/0.1/model-eol.npm-release-result.schema.json) | `model-eol/npm-release-result@0.2` | the release workflow (`npm-release-result`) | The source commit, and either "no release" or the exact version, tag, release commit, and sha512 integrity of the registry tarball. |
 
 Each receipt is uploaded as a workflow artifact with the name shown, so you can
@@ -90,6 +90,16 @@ Some details matter if you build a gate on this:
   is `not-checked`, so a manifest with results removed can't verify.
 - **Refresh receipts** show their `state`, `checked_at`, and `pending_pr` for
   information. A pending receipt verifies by the same rules as a clean one.
+- **Held-back sources**: a pending receipt can carry the optional `held_back`
+  array, one `{ "source", "error" }` object per source that failed during the
+  run (for example `{ "source": "azure-ai-foundry", "error": "..." }`). Every
+  entry such a source supplies kept its committed value; the other sources
+  were refreshed. A clean receipt never has `held_back`, because a run that
+  held back a source and changed nothing writes no receipt. The digests cover
+  the feeds exactly as written, held-back entries included, so `held_back`
+  changes nothing about how a receipt verifies, and `verify` doesn't report it
+  as a claim. Receipts written before the field existed have no `held_back`
+  and stay valid.
 - **Eval outcomes are not claims.** `verify` doesn't check `status`,
   `exit_code`, `report`, or `generated`, because an eval can't be rerun
   offline. A `verified` eval manifest is bound to the commit, plan, config, and
