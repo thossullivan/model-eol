@@ -1615,6 +1615,13 @@ function mistralApiIds(cellHtml, label) {
   return [...new Set(chips)]
 }
 
+/** True when a chip after the model id names the same model: a -latest alias, or the id without a one-word vendor prefix or a four-digit snapshot. */
+function isMistralAlias(id, alias) {
+  if (/-latest$/i.test(alias)) return true
+  if (/^[a-z]+-/i.test(id) && id.slice(id.indexOf('-') + 1) === alias) return true
+  return /-\d{4}$/.test(id) && id.slice(0, -5) === alias
+}
+
 function mistralHtmlTableKind(labels) {
   if (labels.join('|') === MISTRAL_HTML_LIFECYCLE_HEADER.join('|')) return 'lifecycle'
   const lifecycle = labels.some(label => /deprecat|retire|replacement|alternative/.test(label)) ||
@@ -1664,10 +1671,10 @@ export function parseMistralDeprecationsHtml(html, sourceUrl = PROVIDERS.mistral
         skipped.push({ model, version })
         continue
       }
-      const [id] = ids
+      const [id, ...aliases] = ids
       if (/-latest$/i.test(id)) throw new Error(`mistral deprecations row ${id} lists a -latest alias as its model id`)
-      const pinned = ids.find(alias => alias.startsWith(`${id}-`))
-      if (pinned) throw new Error(`mistral deprecations row ${id} lists ${pinned} after it, so its first id looks like an alias`)
+      const unknown = aliases.find(alias => !isMistralAlias(id, alias))
+      if (unknown) throw new Error(`mistral deprecations row ${id} lists ${unknown}, which is not a -latest alias, ${id} without its vendor prefix, or ${id} without its snapshot suffix`)
       const announced = mistralDate(deprecationCell.text, id, 'deprecation')
       const shutdown = mistralDate(retirementCell.text, id, 'retirement')
       if (shutdown < announced) throw new Error(`mistral deprecations row ${id} has shutdown before announcement`)

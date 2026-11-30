@@ -526,11 +526,16 @@ Its records have the same shape as the Markdown parser's.
   six data cells. Script, style, and template elements and comments are not
   read.
 - The API cell holds one inline code chip per ID. The first chip is the model
-  ID; the others are aliases, such as `codestral-latest`, and are not recorded,
-  as the Markdown copy listed only the model ID. Text outside a chip, a chip
-  that isn't a valid ID, a nested chip, a first chip ending in `-latest`, or a
-  first chip that a later chip extends (`open-mistral-nemo` before
-  `open-mistral-nemo-2407`) stops the run. A cell with only `-` is a row without an API ID, which is
+  ID and must not end in `-latest`. Each later chip must be an alias of that
+  same model: a `-latest` alias (`codestral-latest`), the model ID without a
+  one-word vendor prefix (`glm-5-2` after `zai-glm-5-2`), or the model ID
+  without its four-digit snapshot (`open-mistral-nemo` after
+  `open-mistral-nemo-2407`). Aliases are not recorded, as the Markdown copy
+  listed only the model ID. Any other later chip, such as a second snapshot
+  (`mistral-small-2503` after `mistral-small-2501`) or an alias listed before
+  its model, stops the run rather than drop a model or bind dates to an alias.
+  Text outside a chip, a chip that isn't a valid ID, or a nested chip also
+  stops the run. A cell with only `-` is a row without an API ID, which is
   skipped and reported with its version.
 - The page has no Status column. The Markdown copy's Status added no field to
   a record, only checks, so nothing is derived in its place: a row in this
