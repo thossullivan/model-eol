@@ -1854,6 +1854,90 @@ reviewTest('Regional lifecycle: the live legacy table still wins over the region
   strictAssert.deepEqual(mergeBedrockSources([table], [marengoRecord]), { records: [{ ...table, source: BEDROCK_LIFECYCLE_URL }], conflicts: [] })
   strictAssert.deepEqual(loadedBedrock.records.find(record => record.bedrockId === marengoRecord.bedrockId), { ...bedrockById.get(marengoRecord.bedrockId), source: BEDROCK_LIFECYCLE_URL })
 })
+
+const sonnetSource = new URL('model-card-anthropic-claude-sonnet-4-5.html', BEDROCK_MODEL_CARDS_URL).href
+const sonnetMarkdown = fs.readFileSync(path.join(fixtures, 'bedrock-model-cards', 'model-card-anthropic-claude-sonnet-4-5.md'), 'utf8')
+const sonnetRecord = { bedrockId: 'anthropic.claude-sonnet-4-5-20250929-v1:0', shutdown: '2027-04-08', status: 'legacy', source: sonnetSource }
+const sonnetLiveEol = 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US))'
+const groupSource = new URL('model-card-regional-example.html', BEDROCK_MODEL_CARDS_URL).href
+const groupRegions = { 'us-east-1': '2027-04-08', 'eu-west-1': '2027-04-08', 'eu-west-3': '2027-04-08', 'us-gov-west-1': '2027-04-27', 'us-gov-east-1': '2027-04-27' }
+const groupCard = (eol, regions = groupRegions, lifecycle = 'Legacy') => cardTable(['**Endpoint**', '**Model ID**'], [['bedrock-runtime', 'anthropic.example-v1:0']]) +
+  cardField('EOL no sooner than', 'Sep 30, 2026') + cardField('Model EOL date', eol) + lifecycleLine(lifecycle) +
+  cardTable(['**Region**', '**In-Region**', '**Geo**'], Object.entries(regions).map(([region, date]) => [`${region} (Name)`, 'not supported', date ? `EOL: ${date}` : 'not supported']))
+const parseGroupCard = (...args) => parseBedrockModelCardMarkdown(groupCard(...args), groupSource)
+const groupRecord = shutdown => ({ bedrockId: 'anthropic.example-v1:0', shutdown, status: 'legacy', source: groupSource })
+reviewTest('Regional EOL: the live Sonnet 4.5 card dates AWS GovCloud (US) later and records the earliest date', () => {
+  strictAssert.ok(sonnetMarkdown.includes(cardField('Model EOL date', sonnetLiveEol)))
+  strictAssert.ok(sonnetMarkdown.includes('| us-gov-west-1 (GovCloud) |') && sonnetMarkdown.includes('EOL: 2027-04-27'))
+  strictAssert.deepEqual(parseBedrockModelCardMarkdown(sonnetMarkdown, sonnetSource), { records: [sonnetRecord], skipped: [] })
+  const table = { bedrockId: sonnetRecord.bedrockId, status: 'extended-access', legacy: '2026-10-08', eol: '2027-04-08' }
+  strictAssert.deepEqual(mergeBedrockSources([table], [sonnetRecord]).conflicts, [])
+})
+reviewTest('Regional EOL: Bedrock reads named groups, Region code lists, several groups, and several parentheses', () => {
+  const regions = { ...groupRegions, 'eu-west-1': '2027-05-01', 'eu-west-3': '2027-05-01' }
+  for (const eol of [
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US); May 1, 2027 in eu-west-1 and eu-west-3)',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US), May 1, 2027 in eu-west-1, eu-west-3)',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)) (May 1, 2027 in eu-west-1, and eu-west-3)',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US-East); April 27, 2027 in AWS GovCloud (US-West); May 1, 2027 in eu-west-1 and eu-west-3)',
+  ]) {
+    strictAssert.deepEqual(parseGroupCard(eol, regions).records, [groupRecord('2027-04-08')], eol)
+  }
+  for (const list of ['us-gov-east-1 and us-gov-west-1', 'us-gov-west-1, us-gov-east-1', 'us-gov-west-1, and us-gov-east-1']) {
+    strictAssert.deepEqual(parseGroupCard(`April 8, 2027 (April 27, 2027 in ${list})`).records, [groupRecord('2027-04-08')], list)
+  }
+})
+reviewTest('Regional EOL: the earliest stated date is the shutdown, whether it is the base date or a group date', () => {
+  const regions = { ...groupRegions, 'us-east-1': '2027-06-01', 'eu-west-1': '2027-06-01', 'eu-west-3': '2027-06-01' }
+  strictAssert.deepEqual(parseGroupCard('June 1, 2027 (April 27, 2027 in AWS GovCloud (US))', regions).records, [groupRecord('2027-04-27')])
+  const earlyEu = { ...groupRegions, 'eu-west-1': '2027-03-01', 'eu-west-3': '2027-03-01' }
+  strictAssert.deepEqual(parseGroupCard('April 8, 2027 (April 27, 2027 in AWS GovCloud (US); March 1, 2027 in eu-west-1 and eu-west-3)', earlyEu).records, [groupRecord('2027-03-01')])
+})
+for (const [label, args, pattern] of [
+  ['an unknown group name', ['April 8, 2027 (April 27, 2027 in AWS European Sovereign Cloud)'], /unknown Region group "AWS European Sovereign Cloud"/],
+  ['a group name in another case', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (us))'], /unknown Region group "AWS GovCloud \(us\)"/],
+  ['two group names in one clause', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US-East), AWS GovCloud (US-West))'], /unknown Region group "AWS GovCloud \(US-East\), AWS GovCloud \(US-West\)"/],
+  ['an only qualifier inside a group clause',['April 8, 2027 (April 27, 2027 in us-gov-east-1 only)'], /unknown Region group "us-gov-east-1 only"/],
+  ['a group Region row on the base date', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-east-1': '2027-04-08' }], /region EOL 2027-04-08 for us-gov-east-1 differs from Model EOL date 2027-04-27/],
+  ['an ungrouped Region row on the group date', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-east-1': '2027-04-27' }], /region EOL 2027-04-27 for us-east-1 differs from Model EOL date 2027-04-08/],
+  ['a new GovCloud Region missing from the group map', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-central-1': '2027-04-27' }], /region EOL 2027-04-27 for us-gov-central-1 differs from Model EOL date 2027-04-08/],
+  ['a group without Region rows', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { 'us-east-1': '2027-04-08' }], /dates AWS GovCloud \(US\), but no Region row shows an EOL for it/],
+  ['a group whose rows show no EOL', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-west-1': undefined, 'us-gov-east-1': undefined }], /no Region row shows an EOL for it/],
+  ['a Region twice', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US); May 1, 2027 in us-gov-west-1)'], /duplicate Region us-gov-west-1/],
+  ['a group restating the base date', ['April 8, 2027 (April 8, 2027 in AWS GovCloud (US))'], /restates the base date/],
+  ['a group date before the floor', ['April 8, 2027 (April 27, 2026 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-west-1': '2026-04-27', 'us-gov-east-1': '2026-04-27' }], /Model EOL date 2026-04-27 precedes EOL no sooner than 2026-09-30/],
+  ['an invalid group date', ['April 8, 2027 (February 30, 2027 in AWS GovCloud (US))'], /invalid date.*February 30, 2027/],
+  ['a Model lifecycle EOL on the group date', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', groupRegions, 'EOL: 2027-04-27'], /Model lifecycle EOL 2027-04-27 differs from Model EOL date 2027-04-08/],
+  ...['April 8, 2027 (April 27, 2027 for AWS GovCloud (US))', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)', 'April 8, 2027 (April 27 in AWS GovCloud (US))', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)).',
+    'April 8, 2027(April 27, 2027 in AWS GovCloud (US))', 'April 8, 2027 ()', 'April 8, 2027 (April 27, 2027 in )', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US);)', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)) and later',
+    'April 2027 (April 27, 2027 in AWS GovCloud (US))', 'No sooner than 4/8/2027 (April 27, 2027 in AWS GovCloud (US))', 'Legacy: April 8, 2027 (April 27, 2027 in AWS GovCloud (US))',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US) only)', 'April 8, 2027 (no sooner than April 27, 2027 in AWS GovCloud (US))']
+    .map(eol => [`a malformed value: ${eol}`, [eol], /unrecognised Model EOL date date|unknown Region group/]),
+]) {
+  reviewTest(`Regional EOL: Bedrock fails closed on ${label}`, () => {
+    strictAssert.throws(() => parseGroupCard(...args), error => error.message.includes(groupSource) && pattern.test(error.message), error => error.message)
+  })
+}
+reviewTest('Regional EOL: a lifecycle cell outside a Region row fails closed when the card dates Regions separately', () => {
+  const card = groupCard('April 8, 2027 (April 27, 2027 in AWS GovCloud (US))') + cellTable('EOL: 2027-04-08')
+  strictAssert.throws(() => parseBedrockModelCardMarkdown(card, groupSource), /region EOL 2027-04-08 is in a row without a Region code/)
+})
+
+const haikuSource = new URL('model-card-anthropic-claude-3-haiku.html', BEDROCK_MODEL_CARDS_URL).href
+const haikuMarkdown = fs.readFileSync(path.join(fixtures, 'bedrock-model-cards', 'model-card-anthropic-claude-3-haiku.md'), 'utf8')
+reviewTest('Certain regions: the live Claude 3 Haiku card keeps its earliest EOL while some Region rows retire later', () => {
+  strictAssert.ok(haikuMarkdown.includes(lifecycleLine('EOL: 2026-09-10 (certain regions)')) && haikuMarkdown.includes('EOL: 2026-11-27'))
+  strictAssert.deepEqual(parseBedrockModelCardMarkdown(haikuMarkdown, haikuSource), { records: [{ bedrockId: 'anthropic.claude-3-haiku-20240307-v1:0', shutdown: '2026-09-10', status: 'legacy', source: haikuSource }], skipped: [] })
+})
+reviewTest('Certain regions: a Region row earlier than the Model EOL date, or a later row without the qualifier, still fails closed', () => {
+  const later = { ...groupRegions, 'us-gov-west-1': '2027-05-01', 'us-gov-east-1': '2027-05-01' }
+  strictAssert.deepEqual(parseGroupCard('April 8, 2027', later, 'EOL: 2027-04-08 (certain regions)').records, [groupRecord('2027-04-08')])
+  strictAssert.throws(() => parseGroupCard('April 8, 2027', { ...later, 'eu-west-1': '2027-04-07' }, 'EOL: 2027-04-08 (certain regions)'), /region EOL 2027-04-07 precedes Model EOL date 2027-04-08/)
+  for (const lifecycle of ['EOL: 2027-04-08', 'Legacy (certain regions)', 'Legacy']) {
+    strictAssert.throws(() => parseGroupCard('April 8, 2027', later, lifecycle), /region EOL 2027-05-01 differs from Model EOL date 2027-04-08/, lifecycle)
+  }
+  strictAssert.throws(() => parseGroupCard('April 8, 2027', later, 'EOL: 2027-05-01 (certain regions)'), /Model lifecycle EOL 2027-05-01 differs from Model EOL date 2027-04-08/)
+})
 for (const line of ['Model lifecycle stages are described in the user guide.\n', '[Model lifecycle](model-lifecycle.md) explains the stages.\n', '**Model lifecycle policies:** see the user guide\n']) {
   reviewTest(`Model lifecycle line: Bedrock ignores prose that opens with the words: ${JSON.stringify(line)}`, () => {
     strictAssert.deepEqual(parseBedrockModelCardMarkdown(fableMarkdown.replace('+ **Model launch date:**', `${line}+ **Model launch date:**`), fableCard.source).records, [fableCard])

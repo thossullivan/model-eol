@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en-us">
+<head><meta charset="utf-8"><title>Model retirement schedule - Microsoft Foundry | Microsoft Learn</title></head>
+<body>
+<!-- Trimmed live capture of https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule, 2026-11-30: the Azure OpenAI table cut to five rows, with every note after it. -->
+<h1 id="model-retirement-schedule">Model retirement schedule</h1>
+<p>This article lists the retirement schedule for Foundry Models, including the current lifecycle stage, retirement date, and suggested replacement. Use it to plan migrations before a model is deprecated or retired. For details on what each lifecycle stage means and how notifications work, see <a href="model-retirements" data-linktype="relative-path">Microsoft Foundry Models lifecycle and support policy</a>.</p>
+<p>The <strong>Replacement</strong> column identifies Microsoft's recommended replacement and, where supported, the target for automatic upgrades at retirement. You don't need to wait for a replacement to be listed before evaluating or manually migrating to another compatible model. Evaluate available models using your application and data, comparing quality, latency, and cost. For selection criteria and the full migration process, see <a href="../../foundry-models/concepts/model-migration" data-linktype="relative-path">Model migration process</a>.</p>
+<h2 id="foundry-models-sold-by-azure">Foundry Models sold by Azure</h2>
+<p>This section lists the retirement lifecycle for Foundry Models sold by Azure.</p>
+<h3 id="azure-openai">Azure OpenAI</h3>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Version</th>
+<th>Lifecycle</th>
+<th>Retirement date</th>
+<th>Replacement</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>codex-mini</td>
+<td>2025-05-16</td>
+<td>Deprecated</td>
+<td>2026-11-17</td>
+<td>—</td>
+</tr>
+<tr>
+<td>gpt-4o</td>
+<td>2024-05-13</td>
+<td>Deprecated</td>
+<td>2027-01-14<sup>2</sup></td>
+<td>gpt-5.1 (2025-11-13)</td>
+</tr>
+<tr>
+<td>gpt-4o</td>
+<td>2024-08-06</td>
+<td>Deprecated</td>
+<td>2027-04-14<sup>3</sup></td>
+<td>gpt-5.1</td>
+</tr>
+<tr>
+<td>o1</td>
+<td>2024-12-17</td>
+<td>Deprecated</td>
+<td>2026-11-19</td>
+<td>gpt-5.6-sol<sup>4</sup></td>
+</tr>
+<tr>
+<td>o3-mini</td>
+<td>2025-01-31</td>
+<td>Deprecated</td>
+<td>2026-11-19</td>
+<td>gpt-5.6-terra<sup>4</sup></td>
+</tr>
+</tbody>
+</table>
+<p><sup>2</sup> All active customer-facing base-model inference offers for gpt-4o version 2024-05-13 in Azure public cloud retire on January 14, 2027, in all applicable regions. These offers include Global Standard, Data Zone Standard, Regional Provisioned, Global Provisioned, Data Zone Provisioned, and Global Batch. Regional Standard deployments retired on March 31, 2026; that date is unchanged.</p>
+<p>Global Standard and Data Zone Standard deployments of gpt-4o version 2024-05-13 automatically upgrade to gpt-5.1 version 2025-11-13 at retirement. Provisioned deployments aren't automatically upgraded; create replacement deployments and move your traffic before retirement.</p>
+<p><sup>3</sup> April 14, 2027 applies to all active customer-facing base-model inference offers in all applicable regions in Azure public cloud for gpt-4o versions 2024-08-06 and 2024-11-20, gpt-4o-mini version 2024-07-18, and gpt-4.1-mini version 2025-04-14. Already-retired Regional Standard deployments remain retired. For fine-tuning training and deployment retirement dates, see the separate schedules below.</p>
+<p><sup>4</sup> The listed replacement applies where gpt-5.6-sol or gpt-5.6-terra is available for your deployment type and region. These models aren't offered for Batch or Regional Standard deployments, and gpt-5.6-sol has limited Global Provisioned coverage. If the listed replacement isn't available, consider these starting points. They aren't tested equivalents, so evaluate them with your workload before you migrate:</p>
+<ul>
+<li><strong>Global Batch and US Data Zone Batch</strong>: gpt-5.4 (2026-03-05) or gpt-5.4-mini (2026-03-17).</li>
+<li><strong>EU Data Zone Batch</strong>: gpt-4.1 or gpt-4.1-mini (2025-04-14).</li>
+<li><strong>Regional Standard</strong>: gpt-5.1 (2025-11-13), where available.</li>
+<li><strong>Global Provisioned and Regional Provisioned</strong>: Check availability for your region.</li>
+</ul>
+<p>For current availability, see <a href="../../foundry-models/concepts/models-sold-directly-by-azure-region-availability?pivots=standard" data-linktype="relative-path">Standard</a>, <a href="../../foundry-models/concepts/models-sold-directly-by-azure-region-availability?pivots=provisioned" data-linktype="relative-path">Provisioned</a>, and <a href="../../foundry-models/concepts/models-sold-directly-by-azure-region-availability?pivots=batch" data-linktype="relative-path">Batch</a> region availability.</p>
+</body>
+</html>

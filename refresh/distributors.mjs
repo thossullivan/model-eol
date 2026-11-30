@@ -498,6 +498,60 @@ const BEDROCK_CARD_DAY = new RegExp(`^${BEDROCK_CARD_MONTH} \\d{1,2}, (?:19|20)\
 const BEDROCK_CARD_MONTH_ONLY = new RegExp(`^${BEDROCK_CARD_MONTH} (?:19|20)\\d{2}$`, 'i')
 const BEDROCK_CARD_NO_EOL = /^(?:N\/A|Not announced\.?)$/
 const BEDROCK_CARD_ORDINAL_DAY = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)? (${BEDROCK_CARD_MONTH}) ((?:19|20)\\d{2})$`, 'i')
+const BEDROCK_REGION_GROUPS = new Map([
+  ['AWS GovCloud (US)', ['us-gov-east-1', 'us-gov-west-1']],
+  ['AWS GovCloud (US-East)', ['us-gov-east-1']],
+  ['AWS GovCloud (US-West)', ['us-gov-west-1']],
+])
+const BEDROCK_CARD_REGION = '[a-z]{2}(?:-gov)?-[a-z]+-\\d'
+const BEDROCK_CARD_ROW_REGION = new RegExp(`^(${BEDROCK_CARD_REGION})(?: \\(|$)`)
+const BEDROCK_CARD_REGION_LIST = new RegExp(`^${BEDROCK_CARD_REGION}(?:(?:, | and |, and )${BEDROCK_CARD_REGION})*$`)
+const BEDROCK_CARD_DATE_TEXT = `${BEDROCK_CARD_MONTH} \\d{1,2}, (?:19|20)\\d{2}`
+const BEDROCK_CARD_GROUPED_BASE = new RegExp(`^${BEDROCK_CARD_DATE_TEXT}(?= \\()`, 'i')
+const BEDROCK_CARD_REGIONAL_CLAUSE = new RegExp(`^(${BEDROCK_CARD_DATE_TEXT}) in (.+)$`, 'i')
+const BEDROCK_CARD_CLAUSE_BREAK = new RegExp(`; |, (?=${BEDROCK_CARD_DATE_TEXT} in )`, 'i')
+
+function bedrockRegionGroup(text) {
+  const named = BEDROCK_REGION_GROUPS.get(text)
+  if (named) return named
+  if (BEDROCK_CARD_REGION_LIST.test(text)) return text.split(/, and |, | and /)
+  throw new Error(`unknown Region group "${text}" in Model EOL date`)
+}
+
+/** A base date followed by one or more "(<date> in <Region group>)" parentheses, as a base date and a date per Region. */
+function bedrockGroupedEol(value) {
+  const unrecognised = () => new Error(`unrecognised Model EOL date date: ${value}`)
+  const base = value.match(BEDROCK_CARD_GROUPED_BASE)
+  if (!base) return undefined
+  const clauses = []
+  let rest = value.slice(base[0].length)
+  while (rest) {
+    if (!rest.startsWith(' (')) throw unrecognised()
+    let depth = 0
+    let end = -1
+    for (let index = 1; index < rest.length && end < 0; index++) {
+      if (rest[index] === '(') depth++
+      else if (rest[index] === ')' && --depth === 0) end = index
+    }
+    if (end < 0) throw unrecognised()
+    clauses.push(...rest.slice(2, end).split(BEDROCK_CARD_CLAUSE_BREAK))
+    rest = rest.slice(end + 1)
+  }
+  const baseDate = bedrockCardDate(base[0], 'Model EOL date')
+  const regions = new Map()
+  for (const clause of clauses) {
+    const match = clause.match(BEDROCK_CARD_REGIONAL_CLAUSE)
+    if (!match) throw unrecognised()
+    const date = bedrockCardDate(match[1], 'Model EOL date')
+    if (date === baseDate) throw new Error(`Model EOL date ${value} restates the base date for ${match[2]}`)
+    const group = bedrockRegionGroup(match[2])
+    for (const region of group) {
+      if (regions.has(region)) throw new Error(`duplicate Region ${region} in Model EOL date ${value}`)
+      regions.set(region, { date, group: match[2] })
+    }
+  }
+  return { base: baseDate, regions }
+}
 
 // Inline HTML tags are transparent to field text, as they are on the HTML page.
 const bedrockCardText = text => markdownText(text.split(MARKDOWN_INLINE_TAG).join(' '))
@@ -576,12 +630,18 @@ export function parseBedrockModelCardMarkdown(markdown, source) {
     const lifecycleLegacy = Boolean(regionalMatch || lifecycleMatch?.[1] || lifecycleEol)
     const skip = reason => ({ records: [], skipped: [{ source, ids: [...ids], reason }] })
     const regionDates = []
-    for (const cell of tables.flat(2)) {
-      const { visible, lifecycle: mentionsLifecycle } = bedrockLifecycleCell(cell)
-      if (!mentionsLifecycle) continue
-      const match = visible.match(/^(?:Legacy \(EOL: (\d{4}-\d{2}-\d{2})\)|EOL: (\d{4}-\d{2}-\d{2}))$/)
-      if (!match) throw new Error(`unrecognised region EOL: ${visible}`)
-      regionDates.push(assertIsoDate(match[1] ?? match[2], 'region EOL'))
+    const regionRows = []
+    for (const row of tables.flat(1)) {
+      const region = bedrockCardText(row[0] ?? '').match(BEDROCK_CARD_ROW_REGION)?.[1]
+      for (const cell of row) {
+        const { visible, lifecycle: mentionsLifecycle } = bedrockLifecycleCell(cell)
+        if (!mentionsLifecycle) continue
+        const match = visible.match(/^(?:Legacy \(EOL: (\d{4}-\d{2}-\d{2})\)|EOL: (\d{4}-\d{2}-\d{2}))$/)
+        if (!match) throw new Error(`unrecognised region EOL: ${visible}`)
+        const date = assertIsoDate(match[1] ?? match[2], 'region EOL')
+        regionDates.push(date)
+        regionRows.push({ date, region })
+      }
     }
     if (!ids.size) return skip('no model ids')
     const eol = fields.get('Model EOL date')
@@ -599,29 +659,49 @@ export function parseBedrockModelCardMarkdown(markdown, source) {
       if (floorDate) candidates.push(floorDate)
     }
     let exact
+    let grouped
     let legacyField = false
     if (eol !== undefined && !BEDROCK_CARD_NO_EOL.test(eol)) {
       const us = eol.match(/^No sooner than (\d{1,2})\/(\d{1,2})\/((?:19|20)\d{2})$/)
       const legacy = eol.match(/^Legacy: (.+)$/)
+      const regional = eol.match(BEDROCK_CARD_REGIONAL_EOL)
       if (us) candidates.push(assertIsoDate(`${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`, 'Model EOL date'))
       else if (legacy) {
         exact = bedrockCardDate(legacy[1], 'Model EOL date')
         legacyField = true
+      } else if (!regional && (grouped = bedrockGroupedEol(eol))) {
+        exact = grouped.base
       } else {
-        const regional = eol.match(BEDROCK_CARD_REGIONAL_EOL)
         if (regional && bedrockCardRegionSet(regional[2]) !== lifecycleRegions) throw new Error(`Model EOL date ${eol} does not match the Regions in Model lifecycle: ${lifecycle ?? '(absent)'}`)
         exact = bedrockCardDate(regional ? regional[1] : eol, 'Model EOL date')
       }
     }
-    if (exact && floorDate && exact < floorDate) throw new Error(`Model EOL date ${exact} precedes EOL no sooner than ${floorDate}`)
+    const groupDates = [...new Set([...grouped?.regions.values() ?? []].map(entry => entry.date))]
+    for (const date of [exact, ...groupDates]) {
+      if (date && floorDate && date < floorDate) throw new Error(`Model EOL date ${date} precedes EOL no sooner than ${floorDate}`)
+    }
     if (regionDates.length && !exact) throw new Error(`region EOL ${regionDates[0]} without an exact Model EOL date`)
-    const mismatch = regionDates.find(date => date !== exact)
-    if (mismatch) throw new Error(`region EOL ${mismatch} differs from Model EOL date ${exact}`)
+    if (grouped) {
+      for (const { date, region } of regionRows) {
+        if (!region) throw new Error(`region EOL ${date} is in a row without a Region code, and Model EOL date ${eol} dates Regions separately`)
+        const expected = grouped.regions.get(region)?.date ?? exact
+        if (date !== expected) throw new Error(`region EOL ${date} for ${region} differs from Model EOL date ${expected}`)
+      }
+      for (const group of new Set([...grouped.regions.values()].map(entry => entry.group))) {
+        const shown = regionRows.some(({ region }) => grouped.regions.get(region)?.group === group)
+        if (!shown) throw new Error(`Model EOL date ${eol} dates ${group}, but no Region row shows an EOL for it`)
+      }
+    } else {
+      // "EOL: <date> (certain regions)" dates only some Regions, so other Region rows may retire later, never earlier.
+      const laterElsewhere = Boolean(lifecycleEol) && lifecycle.endsWith(' (certain regions)')
+      const mismatch = regionDates.find(date => laterElsewhere ? date < exact : date !== exact)
+      if (mismatch) throw new Error(`region EOL ${mismatch} ${laterElsewhere ? 'precedes' : 'differs from'} Model EOL date ${exact}`)
+    }
     if (lifecycleEol && !exact) throw new Error(`Model lifecycle EOL ${lifecycleEol} without an exact Model EOL date`)
     if (lifecycleEol && lifecycleEol !== exact) throw new Error(`Model lifecycle EOL ${lifecycleEol} differs from Model EOL date ${exact}`)
     if (!exact && !candidates.length) return skip('no day-precision date')
     const payload = exact
-      ? { shutdown: exact, status: regionDates.length || legacyField || lifecycleLegacy ? 'legacy' : 'active' }
+      ? { shutdown: [exact, ...groupDates].sort()[0], status: regionDates.length || legacyField || lifecycleLegacy ? 'legacy' : 'active' }
       : { shutdown: candidates.sort().at(-1), date_precision: 'tentative', status: lifecycleLegacy ? 'legacy' : 'active' }
     return { records: [...ids].map(bedrockId => ({ bedrockId, ...payload, source })), skipped: [] }
   } catch (error) {
@@ -926,10 +1006,64 @@ function azureProseVariants(fragment) {
   return [...new Set([azureProseText(fragment, ' '), azureProseText(fragment, '')])]
 }
 
-function azurePrecisionPhrase(variants) {
+const AZURE_TIMING_MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+const AZURE_TIMING_PATTERN = new RegExp([
+  String.raw`\b(?:19|20)\d{2}\b`,
+  String.raw`\bmay\s+\d{1,2}\b`,
+  String.raw`\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?may\b`,
+  String.raw`\b${AZURE_TIMING_MONTH}\b`,
+  String.raw`\bretir`,
+  String.raw`\bdeprecat`,
+  String.raw`\bend[\s-]+of[\s-]+(?:life|support|service|availability)`,
+  String.raw`\be\.?o\.?l\b`,
+  String.raw`\bshut(?:s|ting)?[\s-]*down`,
+  String.raw`\bsunset`,
+  String.raw`\bdiscontinu`,
+  String.raw`\blife[\s-]*cycle`,
+  String.raw`\buntil\b`,
+  String.raw`\bupgrad`,
+  String.raw`\bdate[ds]?\b`,
+  String.raw`\bschedul`,
+  String.raw`\btime(?:s|line|lines|frame|frames)?\b`,
+  String.raw`\bdeadlines?\b`,
+  String.raw`\b(?:day|week|month|quarter|year)s?\b`,
+  String.raw`\b(?:q[1-4]|h[12])\b`,
+  String.raw`\b(?:today|tomorrow|now|soon|upcoming|later|earlier|sooner|effective|expir\w*)\b`,
+  String.raw`\bno\s+longer\b`,
+  String.raw`\bstop(?:s|ped|ping)?\b`,
+  String.raw`\bremov(?:e|es|ed|al|ing)\b`,
+].join('|'), 'i')
+const AZURE_ABBREVIATIONS = new Set(['approx', 'ca', 'cf', 'dr', 'est', 'etc', 'fig', 'incl', 'mr', 'mrs', 'ms', 'no', 'nos', 'st', 'vs', 'apr', 'aug', 'dec', 'feb', 'jan', 'jul', 'jun', 'mar', 'nov', 'oct', 'sep', 'sept'])
+
+// Splits only before an uppercase start and never after an abbreviation or initials, so doubtful breaks join sentences.
+function azureSentences(text) {
+  const sentences = []
+  let start = 0
+  for (const match of text.matchAll(/[.!?]+["')\]]*\s+(?=["'(\[]*[A-Z])/g)) {
+    const token = text.slice(start, match.index + 1).match(/\S*$/)[0].replace(/^["'(\[]+/, '').toLowerCase()
+    if (token.endsWith('.') && (AZURE_ABBREVIATIONS.has(token.slice(0, -1)) || /^(?:[a-z]\.)+$/.test(token))) continue
+    sentences.push(text.slice(start, match.index + match[0].length).trim())
+    start = match.index + match[0].length
+  }
+  sentences.push(text.slice(start).trim())
+  return sentences.filter(Boolean)
+}
+
+/** Approximate wording counts in a sentence that refers to timing, or that follows one; everySentence checks all text. */
+function azurePrecisionPhrase(variants, { everySentence = false } = {}) {
   for (const text of variants) {
-    const match = text.match(AZURE_FOOTNOTE_PRECISION_PATTERN)
-    if (match) return match[0]
+    if (everySentence) {
+      const match = text.match(AZURE_FOOTNOTE_PRECISION_PATTERN)
+      if (match) return match[0]
+      continue
+    }
+    const sentences = azureSentences(text)
+    const timing = sentences.map(sentence => AZURE_TIMING_PATTERN.test(sentence))
+    for (const [index, sentence] of sentences.entries()) {
+      if (!timing[index] && !timing[index - 1]) continue
+      const match = sentence.match(AZURE_FOOTNOTE_PRECISION_PATTERN)
+      if (match) return match[0]
+    }
   }
   return undefined
 }
@@ -1033,7 +1167,7 @@ function azureRetirementDate(cell, label, region, now) {
   const footnote = region().footnotes.get(number)
   if (footnote === undefined) throw new Error(`${prefix} cites footnote ${number}, which the table does not define`)
   if (footnote === null) throw new Error(`${prefix} cites footnote ${number}, which the table defines more than once`)
-  const phrase = azurePrecisionPhrase(footnote.span)
+  const phrase = azurePrecisionPhrase(footnote.own, { everySentence: true }) ?? azurePrecisionPhrase(footnote.span)
   if (phrase) throw new Error(`${where} makes the date approximate ("${phrase}"): ${footnote.span[0]}`)
   proseCheck()
   if (!azureDateScan(footnote.own, where).has(date)) throw new Error(`${where} does not state the retirement date ${date}`)

@@ -566,11 +566,26 @@ Card parsing:
 - Any table cell that mentions Legacy, EOL, retirement, or end of life must read
   exactly `Legacy (EOL: <date>)` or `EOL: <date>` and match the Model EOL date.
   Image alt text, link titles, and raw tags and their attributes count as cell
-  text; Bedrock IDs and URLs don't.
+  text; Bedrock IDs and URLs don't. When the Model lifecycle line reads
+  `EOL: <date> (certain regions)`, the date applies only in some Regions, so a
+  cell may show a later date but never an earlier one.
 - The feed has no Region dimension, so a card whose lifecycle reads `Legacy in
   <regions>; Active in other Regions` is legacy, with the EOL date given as
-  `<date> (<regions> only)`. The two Region lists must match. Every other
-  region-qualified form stops the run.
+  `<date> (<regions> only)`. The two Region lists must match.
+- A Model EOL date may also give a base date followed by later or earlier dates
+  for named Region groups: `April 8, 2027 (April 27, 2027 in AWS GovCloud
+  (US))`. Clauses are `<date> in <group>`, separated by `;` or `,` inside one
+  parenthesis or spread over several. A group is a name from a fixed list
+  (`AWS GovCloud (US)`, `AWS GovCloud (US-East)`, `AWS GovCloud (US-West)`) or
+  a list of Region codes (`us-gov-east-1 and us-gov-west-1`). An unknown group
+  name, a Region in two clauses, or a clause that repeats the base date stops
+  the run. Every Region-table cell that shows an EOL must be in a row that
+  starts with a Region code and must equal its group's date, or the base date
+  for a Region in no group. Each named group needs at least one such row. The
+  feed records the earliest of all the dates, so no Region is warned late, and
+  every date must be on or after the "EOL no sooner than" floor. The later
+  Regional dates don't appear in the diff. Every other region-qualified form
+  stops the run.
 - Cards with no lifecycle fields or no day-precision date are listed under
   "Model cards without lifecycle fields" and emit notices.
 - Links from the card index, as Markdown links, reference definitions, or
@@ -804,6 +819,15 @@ Page rules:
   down from the `##` level. The page intro under the `#` title is not read,
   because it says the Replacement column is "the target for automatic
   upgrades". Rows without a date are not affected.
+- That wording counts only in a sentence about timing, or in the sentence
+  right after one, so "consider these starting points" for a replacement
+  doesn't stop the run. A sentence is about timing when it has a year, a month
+  name, or a word such as retire, deprecate, end of life, EOL, shut down,
+  lifecycle, until, upgrade, date, schedule, day, month, or year. Sentences
+  end at `.`, `!`, or `?` followed by a space and a capital letter, but not
+  after an abbreviation (`e.g.`, `U.S.`, `Sept.`), so a footnote marker, a
+  lowercase word, or a list item without a full stop joins the text around it.
+  The paragraph of a footnote that the date cell cites is checked in full.
 - Footnote markers in the version and lifecycle columns stop the run, and so do
   model-column markers in publisher sections.
 - Fine-tuning tables and other unrelated tables are skipped. Header drift in a
