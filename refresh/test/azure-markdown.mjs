@@ -177,10 +177,9 @@ await test('the refresh asks for Markdown, follows redirects only to https, and 
     return new Response(markdownFixture)
   }
   const source = await loadDistributorSource('azure-ai-foundry', { fetchImpl, now, env: {}, notice: () => {} })
-  strictAssert.equal(requests.length, 1)
-  strictAssert.equal(requests[0].url, AZURE_MODEL_RETIREMENT_SCHEDULE_URL)
-  strictAssert.equal(requests[0].init.headers.Accept, 'text/markdown')
-  strictAssert.equal(requests[0].init.redirect, 'manual')
+  strictAssert.equal(requests.length, 2)
+  strictAssert.ok(requests.every(request => request.url === AZURE_MODEL_RETIREMENT_SCHEDULE_URL && request.init.redirect === 'manual'))
+  strictAssert.deepEqual(requests.map(request => new Headers(request.init.headers).get('accept')).sort(), [null, 'text/markdown'].sort())
   const downgraded = async () => Object.defineProperty(new Response(markdownFixture), 'url', { value: 'http://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule' })
   const refused = await loadDistributorSource('azure-ai-foundry', { fetchImpl: downgraded, now, env: {}, notice: () => {} }).then(() => '', error => error.message)
   strictAssert.match(refused, /azure-ai-foundry fetch failed for .*: redirected to a http: URL/)
@@ -191,8 +190,8 @@ await test('the refresh asks for Markdown, follows redirects only to https, and 
   strictAssert.equal(merged.feeds[0].models[0].distributions[0].source, AZURE_MODEL_RETIREMENT_SCHEDULE_URL)
   const shape = shapeSources().find(entry => entry.name === 'azure-ai-foundry')
   strictAssert.deepEqual([shape.url, shape.headers], [AZURE_MODEL_RETIREMENT_SCHEDULE_URL, { Accept: 'text/markdown' }])
-  const html = await loadDistributorSource('azure-ai-foundry', { fetchImpl: async () => new Response(pairedHtml), now, env: {}, notice: () => {} }).then(() => '', error => error.message)
-  strictAssert.match(html, /raw HTML table|source is HTML, not Markdown/)
+  const html = await loadDistributorSource('azure-ai-foundry', { fetchImpl: async () => new Response(pairedHtml), now, env: { MODEL_EOL_CROSS_CHECKS: 'strict' }, notice: () => {} }).then(() => '', error => error.message)
+  strictAssert.match(html, /Markdown copy failed \((?:.*raw HTML table|.*source is HTML, not Markdown)/)
   const page = await loadDistributorSource('azure-ai-foundry', { fetchImpl: async () => new Response('<!DOCTYPE html><html><body></body></html>'), now, env: {}, notice: () => {} }).then(() => '', error => error.message)
   strictAssert.match(page, /source is HTML, not Markdown/)
 })
@@ -222,6 +221,180 @@ await test('inline HTML with attributes in prose fails closed instead of hiding 
   }
   strictAssert.throws(() => parseAzureModelRetirementScheduleMarkdown(`${table}^3^ April 14, 2027 applies. Retirement is <b>no earlier</b> than this date.\n`, { now }), /approximate/)
   strictAssert.equal(parseAzureModelRetirementScheduleMarkdown(`${table}^3^ April 14, 2027 applies. Use \`<span class="x">\` in code.\n`, { now }).records[0].shutdown, '2027-04-14')
+})
+
+const replacementMarkdown = fs.readFileSync(path.join(fixtures, 'azure-replacement-footnote.md'), 'utf8')
+const replacementHtml = fs.readFileSync(path.join(fixtures, 'azure-replacement-footnote.html'), 'utf8')
+const replacementNow = '2026-11-30T00:00:00Z'
+const plainDated = table('Azure OpenAI', [row('plain-dated', '2025-04-14', 'Deprecated', '2027-04-14')])
+const notesError = /plain-dated version 2025-04-14 retirement is dated, and the notes after the table make dates approximate/
+const sectionError = /plain-dated version 2025-04-14 retirement is dated, and the section before the table makes dates approximate/
+
+await test('the live replacement footnote ("consider these starting points") is not about dates, in Markdown and HTML', () => {
+  strictAssert.ok(replacementMarkdown.includes('consider these starting points') && replacementHtml.includes('consider these starting points'))
+  const markdown = parse(replacementMarkdown, replacementNow)
+  strictAssert.deepEqual(markdown, parseAzureModelRetirementScheduleHtml(replacementHtml, { now: replacementNow }))
+  strictAssert.deepEqual(markdown.records.map(record => [record.azureId, record.shutdown]), [
+    ['codex-mini-2025-05-16', '2026-11-17'], ['gpt-4o-2024-05-13', '2027-01-14'], ['gpt-4o-2024-08-06', '2027-04-14'], ['o1-2024-12-17', '2026-11-19'], ['o3-mini-2025-01-31', '2026-11-19'],
+  ])
+  const timed = replacementMarkdown.replace('consider these starting points.', 'retirement is starting later.')
+  strictAssert.match(failure(timed, replacementNow), /codex-mini version 2025-05-16 retirement is dated, and the notes after the table make dates approximate \("starting"\)/)
+  strictAssert.throws(() => parseAzureModelRetirementScheduleHtml(replacementHtml.replace('consider these starting points.', 'retirement is starting later.'), { now: replacementNow }), /codex-mini version 2025-05-16 retirement is dated, and the notes after the table make dates approximate \("starting"\)/)
+})
+
+await test('approximate wording in a sentence about timing still fails, in notes, unnumbered paragraphs, footnotes, and section prose', () => {
+  for (const [note, phrase] of [
+    ['Retirement starting March 2027 for Batch offers.', 'starting'],
+    ['Dates are tentative.', 'tentative'],
+    ['Batch offers will retire no earlier than the listed date.', 'no earlier than'],
+    ['Deprecation of Batch offers is planned.', 'planned'],
+    ['Batch offers are available until further notice.', 'until further notice'],
+    ['Starting in Q3, Batch offers stop accepting traffic.', 'Starting'],
+    ['The shutdown of Batch offers begins after the listed day.', 'begins'],
+    ['Each model reaches end of life on its estimated day.', 'estimated'],
+  ]) {
+    strictAssert.match(failure(plainDated + `${note}\n`), notesError, note)
+    strictAssert.match(failure(plainDated + `^4^ ${note}\n`), notesError, `footnote: ${note}`)
+    strictAssert.match(failure(plainDated + `Replacement models are listed above. ${note}\n`), notesError, `after another sentence: ${note}`)
+    strictAssert.match(failure(`### Azure OpenAI\n\n${note}\n\n${plainDated.replace('### Azure OpenAI\n\n', '')}`), sectionError, `section: ${note}`)
+    strictAssert.match(failure(`## Foundry Models sold by Azure\n\n${note}\n\n${plainDated}`), sectionError, `group intro: ${note}`)
+  }
+  strictAssert.throws(() => parseAzureModelRetirementScheduleHtml(`<h3>Azure OpenAI</h3><table><tr><th>Model</th><th>Version</th><th>Lifecycle</th><th>Retirement date</th><th>Replacement</th></tr><tr><td>plain-dated</td><td>2025-04-14</td><td>Deprecated</td><td>2027-04-14</td><td>-</td></tr></table><p>Dates are tentative.</p>`, { now }), notesError)
+})
+
+const inBothRegions = note => {
+  strictAssert.match(failure(plainDated + `${note}\n`), notesError, `notes: ${note}`)
+  strictAssert.match(failure(`### Azure OpenAI\n\n${note}\n\n${plainDated.replace('### Azure OpenAI\n\n', '')}`), sectionError, `section: ${note}`)
+}
+
+await test('unambiguous approximate wording fails in any sentence, as before the timing filter', () => {
+  for (const note of [
+    'All entries in this table are tentative.',
+    'These values are approximate.',
+    'Values in the table above are estimates and can shift.',
+    'Listed entries are subject to change.',
+    'Note: the table is tentative.',
+    'Everything listed here is tentative. Retirement dates are shown above.',
+    'All entries below are tentative.',
+    'Values in the following table are approximate.',
+    'Batch offers in the U.S. follow. Everything is tentative.',
+    'Pick a replacement model with at least the same context window.',
+    'Global Batch offers stay available for at least 6 more months.',
+    'Some offers are TBD.',
+    'These may change.',
+    'Replacements are expected to ship soon.',
+    'Dates are approx. and may move.',
+    'All dates are provisional.',
+    'All dates are preliminary.',
+    'Dates are not final.',
+    'Retirement dates are projected.',
+    'Retirement dates are anticipated.',
+    'Listed dates are best-effort guidance.',
+    'Listed dates are indicative only.',
+    'Listed dates are unconfirmed.',
+    'Listed dates are not yet confirmed.',
+    'Microsoft is targeting these.',
+    'Retirement happens on or about the listed date.',
+  ]) inBothRegions(note)
+})
+
+await test('ambiguous words fail in a timing sentence or next to one, before or after it', () => {
+  for (const note of [
+    'Microsoft is targeting these windows.',
+    'The column on the right is planned.',
+    'Shutdown is phased by region.',
+    'Offers wind down in a phased approach.',
+    'Rollout of the retirement is phased.',
+    'Retirement dates are listed above. Rollout is phased.',
+    'Rollout is phased. Retirement dates are listed above.',
+    'The schedule is final. Batch is planned.',
+    'Batch is planned. The schedule is final.',
+    'Starting with Batch, offers follow the values above.',
+    'Offboarding is phased by region.',
+    'Access is withdrawn in a phased way.',
+    'Decommissioning is phased by region.',
+    'Deployments are switched off starting with Global Standard.',
+    'Deployments are disabled starting with Standard.',
+    'Offers become unavailable starting with Batch.',
+    'The cutoff is planned.',
+    'Batch offboarding is phased through FY27 (2027-07-01).',
+    'FY-27 (2027-07-01) is planned.',
+    'Retirement happens around the listed date.',
+    'Models retire roughly on the listed date.',
+    'The retirement date varies by region.',
+    'Retirement could happen sooner.',
+    'Models may retire before the date shown.',
+    'Microsoft reserves the right to retire models earlier.',
+    'Dates are proposed.',
+    'Retirement occurs within a few weeks of the listed date.',
+    'Shutdown happens gradually after the listed date.',
+    'Retirement is staggered across regions.',
+    'Exact timing varies by region.',
+    'Dates are pending.',
+    'The schedule is a draft.',
+    'Dates are as early as the listed day.',
+    'Deployments are retired some time after the listed date.',
+    'Retirement completes over several weeks after the listed date.',
+  ]) inBothRegions(note)
+  strictAssert.equal(parse(plainDated + 'Retirement dates are listed above. Replacements are listed too. Consider these starting points.\n').records[0].shutdown, '2027-04-14')
+})
+
+await test('ambiguous words outside timing sentences do not fail a dated row', () => {
+  for (const note of [
+    'If the listed replacement isn\'t available, consider these starting points.',
+    '^4^ The listed replacement applies where gpt-5.6-sol is available. If it isn\'t, consider these starting points.',
+    'Evaluate replacements with your target workload.',
+    'Replacement rollout is phased by deployment type.',
+    'Model availability varies by region. Retired models are listed in Retired Foundry Models.',
+    'Availability varies by region; see the region availability pages.',
+    'This section lists the retirement lifecycle for over 100 models sold by Azure.',
+    'Cohere models are offered in over 20 regions. They retire on the listed date.',
+    'Replacements for some models are not yet confirmed.',
+    'Replacement guidance is anticipated for some models.',
+    'Run preliminary evaluations of the replacement with your workload.',
+    'Review upcoming retirement dates. Pending replacements are marked with a dash.',
+    'Plan your migration around the retirement date.',
+    'Deployments are likely to need quota in the replacement region.',
+    'As noted earlier, Provisioned deployments are not upgraded automatically.',
+    'See the earlier section for Batch offers.',
+    'Models that retired earlier are listed in Retired Foundry Models.',
+    'Fine-tuned deployments are disabled at retirement. Customers should migrate as early as possible.',
+    'Within 30 days after retirement, deployments return errors.',
+    'The schedule is indicative of the current plan.',
+    'Retirement takes effect on or about midnight UTC on the listed date.',
+  ]) {
+    strictAssert.equal(parse(plainDated + `${note}\n`).records[0].shutdown, '2027-04-14', note)
+  }
+  strictAssert.equal(parse(`### Azure OpenAI\n\nConsider these starting points when you migrate.\n\n${plainDated.replace('### Azure OpenAI\n\n', '')}`).records[0].shutdown, '2027-04-14')
+})
+
+await test('a version label such as gpt-5.4 (2026-03-05) is not a timing reference, but any other date is', () => {
+  strictAssert.equal(parse(plainDated + 'Consider these starting points. Batch: gpt-5.4 (2026-03-05) or gpt-5.4-mini (2026-03-17).\n').records[0].shutdown, '2027-04-14')
+  for (const note of ['Consider these starting points. Batch offers (2026-03-05) follow.', 'Consider these starting points. Batch follows in Q3 (2027-07-01).', 'Consider these starting points. gpt-5.4 (2026-03-05) retires first.']) {
+    strictAssert.match(failure(plainDated + `${note}\n`), notesError, note)
+  }
+})
+
+await test('the sentence splitter joins when unsure: abbreviations, initials, lowercase starts, markers, and list items without periods', () => {
+  for (const note of [
+    'Retirement applies to all offers, e.g. Global Standard. Batch is planned.',
+    'Retirement applies to all offers, i.e. Global Standard. Batch is planned.',
+    'Retirement applies to U.S. Regions. Batch is planned.',
+    'Retirement applies on Sept. Batch offers follow. Others are planned.',
+    'Retirement dates are listed. Replacements are listed too. see these starting points.',
+    'Global Standard offers retire. Replacements are listed. ^4^ Consider these starting points.',
+    '- Retirement for Batch offers\n- Replacements for Batch offers\n- Starting points vary by offer',
+  ]) {
+    strictAssert.match(failure(plainDated + `${note}\n`), notesError, note)
+  }
+})
+
+await test('a footnote cited by the date cell is about that date, so every sentence of its own paragraph is checked', () => {
+  const own = offer(3, 'April 14, 2027 applies to Global Standard offers. Provisioned offers are listed separately. Consider these starting points for Batch.')
+  strictAssert.match(failure(footnoted() + own), /footnote 3 makes the date approximate \("starting"\)/)
+  const continuation = offer(3, 'April 14, 2027 applies to all offers.') + 'Provisioned offers are listed separately. Consider these starting points for Batch.\n'
+  strictAssert.equal(parse(footnoted() + continuation).records[0].shutdown, '2027-04-14')
+  strictAssert.match(failure(footnoted() + offer(3, 'April 14, 2027 applies to all offers.') + 'Batch retirement is starting later.\n'), /footnote 3 makes the date approximate \("starting"\)/)
 })
 
 if (failures) {

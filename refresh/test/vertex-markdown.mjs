@@ -149,8 +149,10 @@ await test('the refresh fetches the Markdown copy but the feed cites the human p
   strictAssert.equal(config.sourceFetchUrl, VERTEX_MODEL_VERSIONS_MARKDOWN_URL)
   strictAssert.equal(VERTEX_MODEL_VERSIONS_MARKDOWN_URL, `${VERTEX_MODEL_VERSIONS_URL}.md.txt`)
   const urls = []
-  const source = await loadDistributorSource('vertex-ai', { fetchImpl: async url => { urls.push(String(url)); return new Response(markdownFixture) }, notice: () => {} })
-  strictAssert.deepEqual(urls, [VERTEX_MODEL_VERSIONS_MARKDOWN_URL])
+  const htmlFixture = fs.readFileSync(path.join(fixtures, 'vertex-model-versions.html'), 'utf8')
+  const source = await loadDistributorSource('vertex-ai', { env: {}, fetchImpl: async url => { urls.push(String(url)); return new Response(String(url) === VERTEX_MODEL_VERSIONS_URL ? htmlFixture : markdownFixture) }, notice: () => {} })
+  strictAssert.deepEqual(urls, [VERTEX_MODEL_VERSIONS_MARKDOWN_URL, VERTEX_MODEL_VERSIONS_URL])
+  strictAssert.deepEqual(source.conflicts, [])
   strictAssert.equal(source.sourceUrl, VERTEX_MODEL_VERSIONS_URL)
   const merged = mergeDistributions([{ publisher: 'google', models: [{ id: 'gemini-2.5-pro' }] }], { records: source.records, sourceUrl: source.sourceUrl, via: 'vertex-ai' })
   strictAssert.equal(merged.feeds[0].models[0].distributions[0].source, VERTEX_MODEL_VERSIONS_URL)

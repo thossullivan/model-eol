@@ -23,6 +23,7 @@ const THIS_FILE = fileURLToPath(import.meta.url)
 const ROOT = path.join(path.dirname(THIS_FILE), '..')
 const COMMITTED_FEEDS = path.join(ROOT, 'feeds')
 const AMAZON_PROVIDER = { publisher: 'amazon', feedFile: 'amazon.json' }
+export const PARTIAL_EXIT_CODE = 4
 
 export function parseRefreshArgs(argv = process.argv.slice(2)) {
   const { values } = parseCliArgs({
@@ -33,6 +34,8 @@ export function parseRefreshArgs(argv = process.argv.slice(2)) {
       check: { type: 'boolean' },
       out: { type: 'string' },
       fixtures: { type: 'string' },
+      'allow-partial': { type: 'boolean' },
+      report: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
     help: 'node refresh/refresh.mjs --help',
@@ -44,6 +47,8 @@ export function parseRefreshArgs(argv = process.argv.slice(2)) {
     check: values.check ?? false,
     out: values.out ?? path.join(ROOT, 'feeds'),
     fixtures: values.fixtures,
+    allowPartial: values['allow-partial'] ?? false,
+    report: values.report,
     help: values.help ?? false,
   }
 
@@ -69,15 +74,21 @@ export function parseRefreshArgs(argv = process.argv.slice(2)) {
   options.providers = options.provider === 'all' ? ['openai', 'anthropic', 'google', 'mistral', 'cohere'] : [options.provider]
   options.out = path.resolve(options.out)
   if (options.fixtures) options.fixtures = path.resolve(options.fixtures)
+  if (options.report !== undefined) {
+    if (!options.report) throw new Error('--report needs a file path')
+    options.report = path.resolve(options.report)
+  }
   return options
 }
 
 export function usage() {
   return [
-    'Usage: node refresh/refresh.mjs [--provider openai|anthropic|google|mistral|cohere|all] [--distributor aws-bedrock[,vertex-ai,azure-ai-foundry]] [--check] [--out feeds/] [--fixtures DIR]',
+    'Usage: node refresh/refresh.mjs [--provider openai|anthropic|google|mistral|cohere|all] [--distributor aws-bedrock[,vertex-ai,azure-ai-foundry]] [--check] [--out feeds/] [--fixtures DIR] [--allow-partial] [--report FILE]',
     '',
     '--distributor accepts comma-separated values and may run standalone against committed publisher feeds, or compose with --provider.',
     '--check exits 0 when the semantic diff is empty, 3 when it has changes, and 1 on failure.',
+    `--allow-partial keeps a failed source's committed entries, refreshes the healthy sources, and exits ${PARTIAL_EXIT_CODE}; when every source fails it writes nothing and fails as it would without the flag.`,
+    '--report FILE writes a JSON summary: status, changed, written, refreshed sources, and held_back sources with their errors.',
   ].join('\n')
 }
 
@@ -177,12 +188,33 @@ export function sourceFailureError(failures) {
   const error = new Error(`refresh failed for ${failures.length} source${failures.length === 1 ? '' : 's'}:\n${lines.join('\n')}`)
   const codes = new Set(failures.map(failure => failure.error?.exitCode ?? 1))
   const shared = codes.size === 1 ? [...codes][0] : 1
-  error.exitCode = shared === 0 || shared === 3 ? 1 : shared
+  error.exitCode = [0, 3, PARTIAL_EXIT_CODE].includes(shared) ? 1 : shared
   error.failures = failures
   return error
 }
 
+function writeReport(file, report) {
+  if (!file) return
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const temporary = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(temporary, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+  fs.renameSync(temporary, file)
+}
+
+function refreshReport({ status, check, written, changed, attempted, failures }) {
+  const failed = new Set(failures.map(failure => failure.source))
+  return {
+    status,
+    check,
+    written,
+    changed,
+    refreshed: attempted.filter(source => !failed.has(source)),
+    held_back: failures.map(({ source, error }) => ({ source, error: String(error?.message ?? error) })),
+  }
+}
+
 export async function run(options) {
+  if (options.report) fs.rmSync(options.report, { force: true })
   strictCrossChecks(process.env)
   const generated = []
   const generatedTimestamp = process.env.MODEL_EOL_GENERATED
@@ -190,6 +222,7 @@ export async function run(options) {
   const distributorNames = options.distributors ?? (options.distributor ? String(options.distributor).split(',') : [])
   const shouldRefreshProviders = !distributorNames.length || options.providerSpecified
   const failures = []
+  const attempted = [...(shouldRefreshProviders ? options.providers : []), ...distributorNames]
   for (const name of options.providers) {
     if (!shouldRefreshProviders) {
       generated.push(generateCommittedFeed(name, { generated: generatedTimestamp }))
@@ -243,7 +276,11 @@ export async function run(options) {
     }
   }
 
-  if (failures.length) throw sourceFailureError(failures)
+  const check = Boolean(options.check)
+  if (failures.length && (!options.allowPartial || failures.length === attempted.length)) {
+    writeReport(options.report, refreshReport({ status: 'failed', check, written: false, changed: false, attempted, failures }))
+    throw sourceFailureError(failures)
+  }
   validateGeneratedFeeds(generated)
 
   const diffs = generated.map((item, index) => {
@@ -273,8 +310,10 @@ export async function run(options) {
   const markdown = combinedDiff(diffs)
   process.stdout.write(markdown)
 
-  if (!options.check) writeGenerated(generated, options.out)
-  return { changed, markdown, generated, diffs }
+  if (!check) writeGenerated(generated, options.out)
+  const partial = failures.length > 0
+  writeReport(options.report, refreshReport({ status: partial ? 'partial' : 'ok', check, written: !check, changed, attempted, failures }))
+  return { changed, markdown, generated, diffs, partial, failures }
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -284,6 +323,11 @@ async function main(argv = process.argv.slice(2)) {
     return 0
   }
   const result = await run(options)
+  if (result.partial) {
+    console.error(sourceFailureError(result.failures).message)
+    console.error(`partial refresh: held back ${result.failures.map(failure => failure.source).join(', ')}; their committed entries are unchanged`)
+    return PARTIAL_EXIT_CODE
+  }
   return options.check && result.changed ? 3 : 0
 }
 

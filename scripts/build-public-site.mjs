@@ -176,6 +176,7 @@ export function buildPublicSite({
   writeJson(path.join(output, 'health.json'), {
     schema: 'model-eol/health@0.1',
     last_checked: receipt.checked_at,
+    held_back: (receipt.held_back ?? []).map(item => item.source),
     refresh_run: receipt.refresh_run,
     refresh_commit: receipt.refresh_commit,
     published_commit: sourceCommit,

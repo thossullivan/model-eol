@@ -88,6 +88,23 @@ try {
   assert.equal(pending.changed, true)
   assert.equal(pending.pending, true)
   assert.equal(validateFeedRefreshReceipt(pending, { repoDir: repo }).matches, true)
+  const heldBackReceipt = createFeedRefreshReceipt({
+    repoDir: repo,
+    state: 'pending',
+    checkedAt,
+    refreshRunUrl: refreshRun,
+    refreshSha: sourceSha,
+    pendingPrUrl: 'https://github.com/thossullivan/model-eol/pull/123',
+    heldBack: [{ source: 'azure-ai-foundry', error: 'azure-ai-foundry lifecycle page has no recognised lifecycle table' }],
+  })
+  assert.equal(validateFeedRefreshReceipt(heldBackReceipt, { repoDir: repo, expectedRunUrl: refreshRun, expectedRefreshSha: sourceSha }).matches, true, 'the Pages receipt check accepts a pending receipt with held_back')
+  const heldBackReceiptFile = path.join(temp, 'held-back-receipt.json')
+  fs.writeFileSync(heldBackReceiptFile, `${JSON.stringify(heldBackReceipt, null, 2)}\n`)
+  const heldBackBuild = runBuilder(['--out-dir', path.join(temp, 'held-back-site'), '--receipt', heldBackReceiptFile, '--source-sha', sourceSha])
+  assert.equal(heldBackBuild.status, 0, `the public site builder accepts a receipt with held_back: ${heldBackBuild.stderr}`)
+  const heldBackHealth = JSON.parse(fs.readFileSync(path.join(temp, 'held-back-site', 'health.json'), 'utf8'))
+  assert.deepEqual(heldBackHealth.held_back, ['azure-ai-foundry'], 'health.json names the held-back sources of a partial receipt')
+  assert.equal(heldBackHealth.last_checked, checkedAt, 'last_checked stays the check time of the refresh run')
 
   const result = runBuilder([
     '--out-dir', output,
@@ -108,6 +125,7 @@ try {
   const health = JSON.parse(fs.readFileSync(path.join(output, 'health.json'), 'utf8'))
   assert.equal(health.schema, 'model-eol/health@0.1')
   assert.equal(health.last_checked, checkedAt)
+  assert.deepEqual(health.held_back, [], 'health.json lists no held-back sources for a receipt that read every source')
   assert.equal(health.refresh_run, refreshRun)
   assert.equal(health.refresh_commit, sourceSha)
   assert.equal(health.published_commit, sourceSha)

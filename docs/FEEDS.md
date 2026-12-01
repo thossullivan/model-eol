@@ -63,9 +63,46 @@ with the committed ones.
   and nobody has approved it or requested changes, the run updates that PR
   instead of opening another. `last_checked` doesn't move while a refresh PR is
   waiting to merge.
-- **Parse failure:** the run fails and opens or updates one issue. It never
-  writes a partial or guessed feed, and its error names every source that
-  failed, not only the first. The next successful run closes the issue.
+- **A source fails:** the run holds that source back and refreshes the others.
+  Every entry a held-back source supplies keeps its committed value: a held-back
+  publisher keeps its models and lifecycle dates, and a held-back distributor
+  keeps every distribution with its `via`, exactly as committed. If the
+  healthy sources changed something, the run still opens the refresh PR, and
+  the PR body lists each held-back source with its error. The run then fails,
+  so the README badge goes red, and opens or updates the "Feed refresh
+  automation failed" issue with the same errors. The next run in which every
+  source is read closes the issue. A run never writes a guessed entry.
+- **Every source fails, or the run fails for another reason** (an unexpected
+  exit code, a generated feed that fails validation): nothing is written, no
+  PR opens, and the run fails and reports to the same issue.
+
+A run that holds back a source writes a pending receipt only when it opened a
+refresh PR, and the receipt lists the held-back sources in `held_back`. A run
+that holds back a source and changes nothing writes no receipt, because a clean
+receipt would claim that every source was read.
+
+A run whose only problem was held-back sources also uploads a small
+`feed-refresh-outcome` artifact: the run ID, its commit, whether it changed
+feeds, and the held-back source names. The run writes it only after every
+earlier step has passed, just before the step that fails the run on purpose.
+It is how the Pages workflow tells such a run apart from any other failed run.
+
+The Pages site follows partial refreshes. When a partial refresh PR is merged,
+the push to `main` publishes the merged feeds from that run's receipt, so the
+site moves forward together with the npm package. The site's `health.json`
+then lists the held-back sources in `held_back` (see
+[The public site](#the-public-site)). A held-back run that changed nothing has
+no receipt; the Pages workflow steps over it, using its outcome artifact as
+proof, and keeps looking at older runs for the receipt that matches `main`.
+Every other failed or cancelled refresh run still stops publication, as does a
+newer run that is still in progress, until a later run succeeds. That includes
+a run that failed only because a source changed state between the check and
+the regeneration (below), since it records no outcome artifact.
+
+A run also fails when a source gives a different result at the check and at
+the regeneration that follows it, in either direction. The PR is still opened,
+its diff comes from the regeneration, so it shows everything the PR changes,
+and the PR body and the failure issue name the sources that changed state.
 
 Both workflows sign in to Azure with OpenID Connect (`azure/login`, pinned to
 the v3.1.0 commit, using the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
@@ -109,6 +146,14 @@ cross-check differently:
   cross-check, fails the check, and it is reported through the "Source check
   failed" issue like any unreadable source.
 
+Most pages are also read twice, as their Markdown copy and as the HTML page
+itself (OpenAI, Anthropic, Mistral, Cohere, and Vertex AI). The Markdown copy
+is used when it parses and the HTML page when it doesn't. A fallback to the
+HTML page, a broken HTML page, or records on which the two disagree are treated
+like a failed cross-check: a warning and a "Source conflicts" line in the
+weekly refresh, a failure of that source in the daily source check. See
+[`refresh/README.md`](../refresh/README.md#markdown-copy-and-html-page).
+
 The Anthropic models API also supplies the current model IDs, which add new
 models to the feed and clear stale dates, like the OpenAI, Google, Mistral, and
 Cohere models endpoints. A failure to list those IDs (an HTTP or network
@@ -119,8 +164,8 @@ both workflows, whatever the setting, and so does a page that can't be read.
 
 [`source-check.yml`](../.github/workflows/source-check.yml) runs every day at
 04:47 UTC, so a broken parser shows up within a day instead of at the next
-Monday refresh. It runs the same two `--check` commands as the weekly refresh
-and then `node refresh/shapes.mjs --check`. A check that fails is retried
+Monday refresh. It runs the same two `--check` commands as the weekly refresh,
+without `--allow-partial`, so any source that fails fails the check, and then `node refresh/shapes.mjs --check`. A check that fails is retried
 once after a minute, and the second result counts. It writes nothing to the
 repository. A check that runs too long fails and is reported like any other
 failure, and a cancelled run reports nothing.
@@ -138,8 +183,15 @@ failure, and a cancelled run reports nothing.
 
 Neither issue gets a new comment while its findings stay the same.
 
-A feed's `generated` date changes only when its data changes. `last_checked`
-on the public site shows when the sources were last read. The refresh never
+A feed's `generated` date changes only when its data changes. It is the time of
+the last refresh that materially changed that file, not a promise that every
+source contributing to the file was read then. A held-back source can share a
+file with a healthy one, for example a held-back publisher whose models get new
+Vertex AI dates, so `generated` can move forward while some entries in the file
+still carry what an earlier run read. The refresh PR and the receipt's
+`held_back` say which sources those were. `last_checked` on the public site
+shows when the published refresh run read its sources; the sources in its
+`held_back` were not read then. The refresh never
 drops a model that is in a committed feed; a parser change that would do so
 stops the run.
 
@@ -172,6 +224,11 @@ node scripts/feed-changelog.mjs             # render the Atom changelog locally
 on failure. `--fixtures DIR` runs against recorded pages instead of the
 network. That's what the tests use. Never commit feeds generated from fixtures.
 
+By default one failed source stops the whole run. `--allow-partial` holds the
+failed sources back instead and exits 4 (see
+[`refresh/README.md`](../refresh/README.md#partial-refresh)); the weekly refresh
+uses it, and the daily source check doesn't.
+
 ## The public site
 
 [thossullivan.github.io/model-eol](https://thossullivan.github.io/model-eol/)
@@ -195,3 +252,37 @@ Publication is gated. Each live refresh writes a
 Pages workflow publishes only when a receipt matches the feeds on `main`
 byte for byte, and afterwards it fetches every deployed file and compares it
 with what it meant to publish.
+
+A push to `main` or a manual run looks for that receipt in the feed-refresh
+runs on `main`, newest first
+([`scripts/resolve-refresh-receipt.mjs`](../scripts/resolve-refresh-receipt.mjs)):
+
+- A successful run: its receipt must exist and match `main`, or publication
+  stops.
+- A failed run with a valid `feed-refresh-outcome` artifact that says it
+  changed feeds: its receipt must exist, be pending, list the same held-back
+  sources, name that run and its commit, and match `main`, or publication
+  stops.
+- A failed run with a valid outcome artifact that says it changed nothing: it
+  must have no receipt. The search steps over it to the next older run.
+- Any other run (failed without a valid outcome artifact, cancelled, timed
+  out, or still running) stops publication.
+
+An outcome artifact is valid only if it is one file, `feed-refresh-outcome.json`,
+of at most 16 KiB, of UTF-8 JSON with no repeated keys, with exactly the
+fields `schema` (`model-eol/feed-refresh-outcome@0.1`), `run_id`,
+`run_attempt`, and `refresh_commit` (all matching the run and its latest
+attempt), `status` (`held-back`), `changed`
+(a boolean), and `held_back` (distinct source names, at least one). The Pages
+workflow also runs when a refresh run finishes, but only for a successful one;
+a partial refresh reaches the site through this search once its PR is merged.
+
+`health.json` describes the published receipt:
+
+| Field | Meaning |
+|---|---|
+| `last_checked` | When that refresh run checked its sources. |
+| `held_back` | The sources that run held back, as a list of names; empty when it read every source. Their entries in the published feeds come from an earlier run, so `last_checked` doesn't apply to them. |
+| `refresh_run`, `refresh_commit` | The refresh run and the commit it checked. |
+| `published_commit` | The commit of `main` that was published. |
+| `feeds` | Each feed's publisher, `generated` time, URL, and SHA-256. |

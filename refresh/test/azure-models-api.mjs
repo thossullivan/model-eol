@@ -13,7 +13,7 @@ import {
   reconcileAzureModelsApi,
   redactAzureModelsApiMessage,
 } from '../azure-models-api.mjs'
-import { AZURE_MODEL_RETIREMENT_SCHEDULE_URL, loadDistributorSource, parseAzureModelRetirementScheduleMarkdown, sourceConflictSummary } from '../distributors.mjs'
+import { AZURE_MODEL_RETIREMENT_SCHEDULE_URL, azureMarkdownToHtml, loadDistributorSource, parseAzureModelRetirementScheduleMarkdown, sourceConflictSummary } from '../distributors.mjs'
 import { strictCrossChecks } from '../cross-checks.mjs'
 import { compareFeeds, renderSemanticDiff } from '../diff.mjs'
 import { providerSourceConflictSummary } from '../providers.mjs'
@@ -49,13 +49,16 @@ const apiBody = (value, nextLink) => JSON.stringify(nextLink ? { nextLink, value
 const entries = (...items) => parseAzureModelsApiPage(apiBody(items), 'eastus').entries
 const firstUrl = location => azureModelsApiUrl(subscriptionId, location)
 
-/** A fetch that serves the retirement page and, per location, the given API pages in order. */
+/** A fetch that serves the retirement page (Markdown for Accept: text/markdown, else the same page as HTML) and, per location, the given API pages in order. */
 function fakeFetch({ markdown, api = {}, status, errorBody = '{"error":{"code":"AuthenticationFailed"}}' }) {
   const requests = []
   const served = new Map()
   const fetchImpl = async (url, init) => {
     requests.push({ url: String(url), init })
-    if (String(url) === AZURE_MODEL_RETIREMENT_SCHEDULE_URL) return new Response(markdown)
+    if (String(url) === AZURE_MODEL_RETIREMENT_SCHEDULE_URL) {
+      const wantsMarkdown = new Headers(init?.headers).get('accept') === 'text/markdown'
+      return new Response(wantsMarkdown || /^\s*<!doctype html/i.test(markdown) ? markdown : azureMarkdownToHtml(markdown))
+    }
     if (status) return new Response(errorBody, { status })
     const location = new URL(url).pathname.split('/')[6]
     const index = served.get(location) ?? 0

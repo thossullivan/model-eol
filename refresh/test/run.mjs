@@ -63,12 +63,14 @@ import {
   parseModelsResponse,
   parseOpenAIDeprecations,
   parseOpenAIDeprecationsMarkdown,
+  openAIMarkdownToHtml,
   parseOpenAIModels,
   stripComments,
 } from '../providers.mjs'
 import { compareFeeds, renderSemanticDiff } from '../diff.mjs'
 import { MAX_REDIRECTS, SOURCE_FETCH_DEADLINE_MS, credentialHeaderNames, fetchBoundedBody } from '../fetch.mjs'
-import { parseRefreshArgs, sourceFailureError, usage, validateGeneratedFeeds } from '../refresh.mjs'
+import { PARTIAL_EXIT_CODE, parseRefreshArgs, sourceFailureError, usage, validateGeneratedFeeds } from '../refresh.mjs'
+import { driftMarkdown, fenceFor, heldBackDrift, heldBackMarkdown, invocationOutcome, readRefreshReport, refreshOutcome } from '../../scripts/feed-refresh-outcome.mjs'
 import { validateFeed } from '../../lib/validate-feed.mjs'
 import { lifecycleFor } from '../../lib/feeds.mjs'
 import { classifyFeedReleasePaths } from '../../scripts/feed-release-guard.mjs'
@@ -438,12 +440,14 @@ assert(cohereMarkdownToHtml(cohereMarkdown).includes('<li>\nEmbedding tasks alte
 assert(findFixture(fixtures, 'cohere', 'deprecations').endsWith('cohere-deprecations.md'), 'the Cohere deprecations fixture is the Markdown page')
 {
   const requested = []
-  const sources = await loadProviderSources(PROVIDERS.cohere, { env: {}, notice: () => {}, fetchImpl: async url => { requested.push(url); return new Response(cohereMarkdown) } })
+  const sources = await loadProviderSources(PROVIDERS.cohere, { env: {}, notice: () => {}, fetchImpl: async url => { requested.push(url); return new Response(url === PROVIDERS.cohere.deprecationsPageUrl ? cohereHtml : cohereMarkdown) } })
   assert(
     PROVIDERS.cohere.deprecationsFetchUrl === `${PROVIDERS.cohere.deprecationsUrl}.md`
-      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.cohere.deprecationsFetchUrl])
-      && JSON.stringify(sources.deprecations) === JSON.stringify(cohereParsed),
-    'Cohere deprecations are fetched from the Markdown copy and cite the human page',
+      && PROVIDERS.cohere.deprecationsPageUrl === PROVIDERS.cohere.deprecationsUrl
+      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.cohere.deprecationsFetchUrl, PROVIDERS.cohere.deprecationsPageUrl])
+      && JSON.stringify(sources.deprecations) === JSON.stringify(cohereParsed)
+      && !sources.sourceConflicts.length,
+    'Cohere deprecations are fetched from the Markdown copy, cross-checked against the HTML page, and cite the human page',
   )
 }
 assert(parseRefreshArgs(['--provider', 'cohere']).providers.join() === 'cohere' && parseRefreshArgs([]).providers.includes('cohere') && usage().includes('mistral|cohere|all'), 'refresh selects Cohere explicitly and through all, and documents its usage')
@@ -556,10 +560,11 @@ const mistralSources = await loadProviderSources(PROVIDERS.mistral, { fixtures, 
 assert(mistralNotices.filter(message => message.startsWith('notice: mistral skipped ')).length === 3 && mistralExpectedSkipped.every(row => mistralNotices.some(message => message.includes(row.model) && message.includes('version not listed'))), 'Mistral emits one named notice for each skipped row')
 {
   const requested = []
-  const sources = await loadProviderSources(PROVIDERS.mistral, { env: {}, notice: () => {}, now: mistralNow, fetchImpl: async url => { requested.push(url); return new Response(mistralMarkdown) } })
+  const sources = await loadProviderSources(PROVIDERS.mistral, { env: {}, notice: () => {}, now: mistralNow, fetchImpl: async url => { requested.push(url); return url === PROVIDERS.mistral.deprecationsPageUrl ? new Response('gone', { status: 404 }) : new Response(mistralMarkdown) } })
   assert(
     PROVIDERS.mistral.deprecationsFetchUrl === `${PROVIDERS.mistral.deprecationsUrl}.md`
-      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.mistral.deprecationsFetchUrl])
+      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.mistral.deprecationsFetchUrl, PROVIDERS.mistral.deprecationsPageUrl])
+      && sources.sourceConflicts.map(conflict => conflict.reason).join() === 'html-failed'
       && JSON.stringify(sources.deprecations) === JSON.stringify(mistralParsed.records)
       && sources.deprecations.every(record => record.source === PROVIDERS.mistral.deprecationsUrl),
     'Mistral deprecations are fetched from the Markdown copy and cite the human page',
@@ -1048,6 +1053,7 @@ const anthropicApiLoad = async (pages, { notices = [], requests = [], env = {} }
     const text = body => ({ ok: true, status: 200, text: async () => body })
     if (parsed.hostname === 'api.anthropic.com') return typeof pages === 'function' ? pages() : text(pages[parsed.searchParams.get('after_id') ?? ''])
     if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return text(anthropicMarkdown)
+    if (url === PROVIDERS.anthropic.deprecationsPageUrl) return text(anthropicMarkdownToHtml(anthropicMarkdown))
     if (url === PROVIDERS.anthropic.aliasesUrl) return text(anthropicIndex)
     return text(anthropicModelMarkdown(url))
   },
@@ -1853,6 +1859,90 @@ reviewTest('Regional lifecycle: the live legacy table still wins over the region
   const table = { bedrockId: marengoRecord.bedrockId, status: 'legacy', legacy: '2026-09-22', eol: '2027-03-22' }
   strictAssert.deepEqual(mergeBedrockSources([table], [marengoRecord]), { records: [{ ...table, source: BEDROCK_LIFECYCLE_URL }], conflicts: [] })
   strictAssert.deepEqual(loadedBedrock.records.find(record => record.bedrockId === marengoRecord.bedrockId), { ...bedrockById.get(marengoRecord.bedrockId), source: BEDROCK_LIFECYCLE_URL })
+})
+
+const sonnetSource = new URL('model-card-anthropic-claude-sonnet-4-5.html', BEDROCK_MODEL_CARDS_URL).href
+const sonnetMarkdown = fs.readFileSync(path.join(fixtures, 'bedrock-model-cards', 'model-card-anthropic-claude-sonnet-4-5.md'), 'utf8')
+const sonnetRecord = { bedrockId: 'anthropic.claude-sonnet-4-5-20250929-v1:0', shutdown: '2027-04-08', status: 'legacy', source: sonnetSource }
+const sonnetLiveEol = 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US))'
+const groupSource = new URL('model-card-regional-example.html', BEDROCK_MODEL_CARDS_URL).href
+const groupRegions = { 'us-east-1': '2027-04-08', 'eu-west-1': '2027-04-08', 'eu-west-3': '2027-04-08', 'us-gov-west-1': '2027-04-27', 'us-gov-east-1': '2027-04-27' }
+const groupCard = (eol, regions = groupRegions, lifecycle = 'Legacy') => cardTable(['**Endpoint**', '**Model ID**'], [['bedrock-runtime', 'anthropic.example-v1:0']]) +
+  cardField('EOL no sooner than', 'Sep 30, 2026') + cardField('Model EOL date', eol) + lifecycleLine(lifecycle) +
+  cardTable(['**Region**', '**In-Region**', '**Geo**'], Object.entries(regions).map(([region, date]) => [`${region} (Name)`, 'not supported', date ? `EOL: ${date}` : 'not supported']))
+const parseGroupCard = (...args) => parseBedrockModelCardMarkdown(groupCard(...args), groupSource)
+const groupRecord = shutdown => ({ bedrockId: 'anthropic.example-v1:0', shutdown, status: 'legacy', source: groupSource })
+reviewTest('Regional EOL: the live Sonnet 4.5 card dates AWS GovCloud (US) later and records the earliest date', () => {
+  strictAssert.ok(sonnetMarkdown.includes(cardField('Model EOL date', sonnetLiveEol)))
+  strictAssert.ok(sonnetMarkdown.includes('| us-gov-west-1 (GovCloud) |') && sonnetMarkdown.includes('EOL: 2027-04-27'))
+  strictAssert.deepEqual(parseBedrockModelCardMarkdown(sonnetMarkdown, sonnetSource), { records: [sonnetRecord], skipped: [] })
+  const table = { bedrockId: sonnetRecord.bedrockId, status: 'extended-access', legacy: '2026-10-08', eol: '2027-04-08' }
+  strictAssert.deepEqual(mergeBedrockSources([table], [sonnetRecord]).conflicts, [])
+})
+reviewTest('Regional EOL: Bedrock reads named groups, Region code lists, several groups, and several parentheses', () => {
+  const regions = { ...groupRegions, 'eu-west-1': '2027-05-01', 'eu-west-3': '2027-05-01' }
+  for (const eol of [
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US); May 1, 2027 in eu-west-1 and eu-west-3)',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US), May 1, 2027 in eu-west-1, eu-west-3)',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)) (May 1, 2027 in eu-west-1, and eu-west-3)',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US-East); April 27, 2027 in AWS GovCloud (US-West); May 1, 2027 in eu-west-1 and eu-west-3)',
+  ]) {
+    strictAssert.deepEqual(parseGroupCard(eol, regions).records, [groupRecord('2027-04-08')], eol)
+  }
+  for (const list of ['us-gov-east-1 and us-gov-west-1', 'us-gov-west-1, us-gov-east-1', 'us-gov-west-1, and us-gov-east-1']) {
+    strictAssert.deepEqual(parseGroupCard(`April 8, 2027 (April 27, 2027 in ${list})`).records, [groupRecord('2027-04-08')], list)
+  }
+})
+reviewTest('Regional EOL: the earliest stated date is the shutdown, whether it is the base date or a group date', () => {
+  const regions = { ...groupRegions, 'us-east-1': '2027-06-01', 'eu-west-1': '2027-06-01', 'eu-west-3': '2027-06-01' }
+  strictAssert.deepEqual(parseGroupCard('June 1, 2027 (April 27, 2027 in AWS GovCloud (US))', regions).records, [groupRecord('2027-04-27')])
+  const earlyEu = { ...groupRegions, 'eu-west-1': '2027-03-01', 'eu-west-3': '2027-03-01' }
+  strictAssert.deepEqual(parseGroupCard('April 8, 2027 (April 27, 2027 in AWS GovCloud (US); March 1, 2027 in eu-west-1 and eu-west-3)', earlyEu).records, [groupRecord('2027-03-01')])
+})
+for (const [label, args, pattern] of [
+  ['an unknown group name', ['April 8, 2027 (April 27, 2027 in AWS European Sovereign Cloud)'], /unknown Region group "AWS European Sovereign Cloud"/],
+  ['a group name in another case', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (us))'], /unknown Region group "AWS GovCloud \(us\)"/],
+  ['two group names in one clause', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US-East), AWS GovCloud (US-West))'], /unknown Region group "AWS GovCloud \(US-East\), AWS GovCloud \(US-West\)"/],
+  ['an only qualifier inside a group clause',['April 8, 2027 (April 27, 2027 in us-gov-east-1 only)'], /unknown Region group "us-gov-east-1 only"/],
+  ['a group Region row on the base date', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-east-1': '2027-04-08' }], /region EOL 2027-04-08 for us-gov-east-1 differs from Model EOL date 2027-04-27/],
+  ['an ungrouped Region row on the group date', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-east-1': '2027-04-27' }], /region EOL 2027-04-27 for us-east-1 differs from Model EOL date 2027-04-08/],
+  ['a new GovCloud Region missing from the group map', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-central-1': '2027-04-27' }], /region EOL 2027-04-27 for us-gov-central-1 differs from Model EOL date 2027-04-08/],
+  ['a group without Region rows', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { 'us-east-1': '2027-04-08' }], /dates AWS GovCloud \(US\), but no Region row shows an EOL for it/],
+  ['a group whose rows show no EOL', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-west-1': undefined, 'us-gov-east-1': undefined }], /no Region row shows an EOL for it/],
+  ['a Region twice', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US); May 1, 2027 in us-gov-west-1)'], /duplicate Region us-gov-west-1/],
+  ['a group restating the base date', ['April 8, 2027 (April 8, 2027 in AWS GovCloud (US))'], /restates the base date/],
+  ['a group date before the floor', ['April 8, 2027 (April 27, 2026 in AWS GovCloud (US))', { ...groupRegions, 'us-gov-west-1': '2026-04-27', 'us-gov-east-1': '2026-04-27' }], /Model EOL date 2026-04-27 precedes EOL no sooner than 2026-09-30/],
+  ['an invalid group date', ['April 8, 2027 (February 30, 2027 in AWS GovCloud (US))'], /invalid date.*February 30, 2027/],
+  ['a Model lifecycle EOL on the group date', ['April 8, 2027 (April 27, 2027 in AWS GovCloud (US))', groupRegions, 'EOL: 2027-04-27'], /Model lifecycle EOL 2027-04-27 differs from Model EOL date 2027-04-08/],
+  ...['April 8, 2027 (April 27, 2027 for AWS GovCloud (US))', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)', 'April 8, 2027 (April 27 in AWS GovCloud (US))', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)).',
+    'April 8, 2027(April 27, 2027 in AWS GovCloud (US))', 'April 8, 2027 ()', 'April 8, 2027 (April 27, 2027 in )', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US);)', 'April 8, 2027 (April 27, 2027 in AWS GovCloud (US)) and later',
+    'April 2027 (April 27, 2027 in AWS GovCloud (US))', 'No sooner than 4/8/2027 (April 27, 2027 in AWS GovCloud (US))', 'Legacy: April 8, 2027 (April 27, 2027 in AWS GovCloud (US))',
+    'April 8, 2027 (April 27, 2027 in AWS GovCloud (US) only)', 'April 8, 2027 (no sooner than April 27, 2027 in AWS GovCloud (US))']
+    .map(eol => [`a malformed value: ${eol}`, [eol], /unrecognised Model EOL date date|unknown Region group/]),
+]) {
+  reviewTest(`Regional EOL: Bedrock fails closed on ${label}`, () => {
+    strictAssert.throws(() => parseGroupCard(...args), error => error.message.includes(groupSource) && pattern.test(error.message), error => error.message)
+  })
+}
+reviewTest('Regional EOL: a lifecycle cell outside a Region row fails closed when the card dates Regions separately', () => {
+  const card = groupCard('April 8, 2027 (April 27, 2027 in AWS GovCloud (US))') + cellTable('EOL: 2027-04-08')
+  strictAssert.throws(() => parseBedrockModelCardMarkdown(card, groupSource), /region EOL 2027-04-08 is in a row without a Region code/)
+})
+
+const haikuSource = new URL('model-card-anthropic-claude-3-haiku.html', BEDROCK_MODEL_CARDS_URL).href
+const haikuMarkdown = fs.readFileSync(path.join(fixtures, 'bedrock-model-cards', 'model-card-anthropic-claude-3-haiku.md'), 'utf8')
+reviewTest('Certain regions: the live Claude 3 Haiku card keeps its earliest EOL while some Region rows retire later', () => {
+  strictAssert.ok(haikuMarkdown.includes(lifecycleLine('EOL: 2026-09-10 (certain regions)')) && haikuMarkdown.includes('EOL: 2026-11-27'))
+  strictAssert.deepEqual(parseBedrockModelCardMarkdown(haikuMarkdown, haikuSource), { records: [{ bedrockId: 'anthropic.claude-3-haiku-20240307-v1:0', shutdown: '2026-09-10', status: 'legacy', source: haikuSource }], skipped: [] })
+})
+reviewTest('Certain regions: a Region row earlier than the Model EOL date, or a later row without the qualifier, still fails closed', () => {
+  const later = { ...groupRegions, 'us-gov-west-1': '2027-05-01', 'us-gov-east-1': '2027-05-01' }
+  strictAssert.deepEqual(parseGroupCard('April 8, 2027', later, 'EOL: 2027-04-08 (certain regions)').records, [groupRecord('2027-04-08')])
+  strictAssert.throws(() => parseGroupCard('April 8, 2027', { ...later, 'eu-west-1': '2027-04-07' }, 'EOL: 2027-04-08 (certain regions)'), /region EOL 2027-04-07 precedes Model EOL date 2027-04-08/)
+  for (const lifecycle of ['EOL: 2027-04-08', 'Legacy (certain regions)', 'Legacy']) {
+    strictAssert.throws(() => parseGroupCard('April 8, 2027', later, lifecycle), /region EOL 2027-05-01 differs from Model EOL date 2027-04-08/, lifecycle)
+  }
+  strictAssert.throws(() => parseGroupCard('April 8, 2027', later, 'EOL: 2027-05-01 (certain regions)'), /Model lifecycle EOL 2027-05-01 differs from Model EOL date 2027-04-08/)
 })
 for (const line of ['Model lifecycle stages are described in the user guide.\n', '[Model lifecycle](model-lifecycle.md) explains the stages.\n', '**Model lifecycle policies:** see the user guide\n']) {
   reviewTest(`Model lifecycle line: Bedrock ignores prose that opens with the words: ${JSON.stringify(line)}`, () => {
@@ -3173,12 +3263,13 @@ const anthropicKeyless = await loadProviderSources(PROVIDERS.anthropic, {
   fetchImpl: async (url, options) => {
     anthropicKeylessRequests.push({ url, options })
     if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return responseFor(anthropicMarkdown)
+    if (url === PROVIDERS.anthropic.deprecationsPageUrl) return responseFor(anthropicMarkdownToHtml(anthropicMarkdown))
     if (url === PROVIDERS.anthropic.aliasesUrl) return responseFor(`${anthropicIndex}\n${anthropicIndex}`)
     strictAssert.ok(anthropicModelUrls.includes(url))
     return responseFor(anthropicModelMarkdown(url))
   },
 })
-assert(anthropicKeyless.currentIds === null && !anthropicKeyless.endpointAvailable && JSON.stringify(anthropicKeyless.currentModels) === JSON.stringify(anthropicPageModels) && anthropicKeylessRequests.length === 15, 'keyless Anthropic refresh reads the index and every unique model page')
+assert(anthropicKeyless.currentIds === null && !anthropicKeyless.endpointAvailable && JSON.stringify(anthropicKeyless.currentModels) === JSON.stringify(anthropicPageModels) && anthropicKeylessRequests.length === 16, 'keyless Anthropic refresh reads both deprecations representations, the index, and every unique model page')
 assert(anthropicKeylessRequests.every(({ options }) => options.signal instanceof AbortSignal && options.headers['accept-language'] === 'en' && !options.headers['x-api-key']), 'Anthropic index and page requests use bounded fetches without credentials')
 assert(!anthropicKeylessRequests.some(({ url }) => new URL(url).hostname === 'api.anthropic.com') && JSON.stringify(anthropicKeyless.deprecations) === JSON.stringify(anthropicEntries) && !anthropicKeyless.sourceConflicts.length, 'keyless Anthropic refresh never calls the models API and reports no lifecycle conflicts')
 strictAssert.deepEqual(anthropicKeylessNotices, ['notice: ANTHROPIC_API_KEY is unset; skipping anthropic models endpoint and preserving committed entries'])
@@ -3195,6 +3286,7 @@ for (const [index, expectedPages, diagnostic] of [
       env: {}, notice: () => {},
       fetchImpl: async url => {
         if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return responseFor(anthropicMarkdown)
+        if (url === PROVIDERS.anthropic.deprecationsPageUrl) return responseFor(anthropicMarkdownToHtml(anthropicMarkdown))
         if (url === PROVIDERS.anthropic.aliasesUrl) return responseFor(index)
         pageCalls++
         return responseFor(anthropicTestTable(`| Claude API | \`claude-test-${pageCalls}\` |`))
@@ -3208,6 +3300,7 @@ for (const failure of ['HTTP', 'empty', 'oversized-header', 'oversized-stream'])
     env: {}, notice: () => {},
     fetchImpl: async url => {
       if (url === PROVIDERS.anthropic.deprecationsFetchUrl) return responseFor(anthropicMarkdown)
+      if (url === PROVIDERS.anthropic.deprecationsPageUrl) return responseFor(anthropicMarkdownToHtml(anthropicMarkdown))
       if (url === PROVIDERS.anthropic.aliasesUrl) return responseFor(anthropicTestUrl)
       if (failure === 'HTTP') return { ok: false, status: 503 }
       if (failure === 'empty') return responseFor('')
@@ -3218,11 +3311,11 @@ for (const failure of ['HTTP', 'empty', 'oversized-header', 'oversized-stream'])
   assert(true, `Anthropic page loading fails closed on ${failure}`)
 }
 const boundedPublishers = {
-  openai: { env: { OPENAI_API_KEY: 'fixture-key' }, html: openaiMarkdown, credential: 'Authorization' },
-  anthropic: { env: { ANTHROPIC_API_KEY: 'fixture-key', MODEL_EOL_CROSS_CHECKS: 'strict' }, html: anthropicMarkdown, credential: 'x-api-key' },
+  openai: { env: { OPENAI_API_KEY: 'fixture-key' }, html: openaiMarkdown, page: openAIMarkdownToHtml(openaiMarkdown), credential: 'Authorization' },
+  anthropic: { env: { ANTHROPIC_API_KEY: 'fixture-key', MODEL_EOL_CROSS_CHECKS: 'strict' }, html: anthropicMarkdown, page: anthropicMarkdownToHtml(anthropicMarkdown), credential: 'x-api-key' },
   google: { env: { GEMINI_API_KEY: 'fixture-key' }, html: googleMarkdown, credential: 'x-goog-api-key' },
   mistral: { env: { MISTRAL_API_KEY: 'fixture-key' }, html: mistralMarkdown, credential: 'Authorization' },
-  cohere: { env: { COHERE_API_KEY: 'fixture-key' }, html: cohereMarkdown, credential: 'Authorization' },
+  cohere: { env: { COHERE_API_KEY: 'fixture-key' }, html: cohereMarkdown, page: cohereMarkdownToHtml(cohereMarkdown), credential: 'Authorization' },
 }
 const isModelsUrl = (publisher, url) => {
   const expected = new URL(PROVIDERS[publisher].modelsUrl)
@@ -3231,9 +3324,11 @@ const isModelsUrl = (publisher, url) => {
 }
 const deprecationsPageUrl = publisher => PROVIDERS[publisher].deprecationsFetchUrl ?? PROVIDERS[publisher].deprecationsUrl
 const boundedResponse = (publisher, url, override) => {
-  const page = isModelsUrl(publisher, url) ? 'models' : url === deprecationsPageUrl(publisher) ? 'deprecations' : 'anthropic-page'
+  const htmlPage = url === PROVIDERS[publisher].deprecationsPageUrl
+  const page = isModelsUrl(publisher, url) ? 'models' : url === deprecationsPageUrl(publisher) || htmlPage ? 'deprecations' : 'anthropic-page'
   if (override?.[page]) return override[page]()
   if (page === 'models') return new Response(fs.readFileSync(path.join(fixtures, `${publisher}-models.json`), 'utf8'))
+  if (htmlPage) return boundedPublishers[publisher].page ? new Response(boundedPublishers[publisher].page) : new Response('no page', { status: 404 })
   if (page === 'deprecations') return new Response(boundedPublishers[publisher].html)
   return new Response(url === PROVIDERS.anthropic.aliasesUrl ? anthropicIndex : anthropicModelMarkdown(url))
 }
@@ -3297,7 +3392,7 @@ for (const page of ['deprecations', 'models']) {
 }
 const vertexRequests = []
 await loadDistributorSource('vertex-ai', { fetchImpl: async (url, options) => { vertexRequests.push(options); return new Response(fs.readFileSync(path.join(fixtures, 'vertex-model-versions.md'), 'utf8')) }, notice: () => {} })
-assert(vertexRequests.length === 1 && vertexRequests[0].redirect === 'manual', 'uncredentialed distributor pages still follow redirects, hop by hop')
+assert(vertexRequests.length === 2 && vertexRequests.every(request => request.redirect === 'manual'), 'uncredentialed distributor pages, Markdown copy and HTML page, still follow redirects, hop by hop')
 let redirectReason = ''
 try {
   await loadBounded('google', async url => {
@@ -3449,6 +3544,7 @@ const cohereAuthenticated = await loadProviderSources(PROVIDERS.cohere, {
   fetchImpl: async (url, options) => {
     cohereRequests.push({ url: new URL(url), headers: options.headers })
     if (url === PROVIDERS.cohere.deprecationsFetchUrl) return responseFor(cohereMarkdown)
+    if (url === PROVIDERS.cohere.deprecationsPageUrl) return responseFor(cohereMarkdownToHtml(cohereMarkdown))
     if (new URL(url).searchParams.get('page_token')) {
       return responseFor(JSON.stringify({ models: [
         { name: 'command-a-03-2025', is_deprecated: false },
@@ -3462,7 +3558,7 @@ const cohereAuthenticated = await loadProviderSources(PROVIDERS.cohere, {
     ], next_page_token: 'page two+/=' }))
   },
 })
-assert(cohereRequests.length === 3 && cohereRequests.slice(0, 2).every(request => request.headers.Authorization === 'Bearer fixture-key' && request.url.searchParams.get('page_size') === '1000') && !Object.hasOwn(cohereRequests[2].headers, 'Authorization') && cohereRequests.every(request => request.headers['accept-language'] === 'en'), 'Cohere sends Bearer credentials only to paginated models requests and requests English documents')
+assert(cohereRequests.length === 4 && cohereRequests.slice(0, 2).every(request => request.headers.Authorization === 'Bearer fixture-key' && request.url.searchParams.get('page_size') === '1000') && cohereRequests.slice(2).every(request => !Object.hasOwn(request.headers, 'Authorization')) && cohereRequests.every(request => request.headers['accept-language'] === 'en'), 'Cohere sends Bearer credentials only to paginated models requests and requests English documents')
 assert(cohereRequests[0].url.searchParams.get('page_token') === null && cohereRequests[1].url.searchParams.get('page_token') === 'page two+/=' && cohereAuthenticated.currentIds.length === 4, 'Cohere follows encoded page_token values and deduplicates ids across pages')
 const cohereAuthenticatedFeed = mergeFeed(cohereSeed, { ...cohereAuthenticated, provider: PROVIDERS.cohere }).feed
 assert(cohereAuthenticatedFeed.models.find(model => model.id === 'command-r-03-2024')?.shutdown === undefined && !cohereAuthenticatedFeed.models.find(model => model.id === 'cohere-live-undated')?.announced && !cohereAuthenticatedFeed.models.find(model => model.id === 'cohere-live-undated')?.shutdown && !cohereAuthenticatedFeed.models.some(model => model.id === 'command-r'), 'Cohere ignores endpoint dates and resolves endpoint aliases through page records')
@@ -3473,7 +3569,7 @@ const cohereKeyless = await loadProviderSources(PROVIDERS.cohere, {
   fetchImpl: async url => { cohereKeylessRequests.push(url); return responseFor(cohereMarkdown) },
 })
 const cohereKeylessFeed = mergeFeed(cohereMerged.feed, { ...cohereKeyless, provider: PROVIDERS.cohere }).feed
-assert(cohereKeyless.currentIds === null && !cohereKeyless.endpointAvailable && cohereKeylessRequests.join() === PROVIDERS.cohere.deprecationsFetchUrl && cohereKeylessFeed.models.length === cohereMerged.feed.models.length && cohereKeylessFeed.models.find(model => model.id === 'command-r-03-2024')?.aliases?.join() === 'command-r', 'keyless Cohere refresh uses only the page and preserves committed models and aliases')
+assert(cohereKeyless.currentIds === null && !cohereKeyless.endpointAvailable && cohereKeylessRequests.join() === [PROVIDERS.cohere.deprecationsFetchUrl, PROVIDERS.cohere.deprecationsPageUrl].join() && cohereKeylessFeed.models.length === cohereMerged.feed.models.length && cohereKeylessFeed.models.find(model => model.id === 'command-r-03-2024')?.aliases?.join() === 'command-r', 'keyless Cohere refresh uses only the public pages and preserves committed models and aliases')
 for (const mode of ['http', 'malformed', 'cycle', 'cap']) {
   let calls = 0
   let reason = ''
@@ -3506,7 +3602,7 @@ const mistralAuthenticated = await loadProviderSources(PROVIDERS.mistral, {
     return responseFor(url === PROVIDERS.mistral.modelsUrl ? JSON.stringify(mistralEndpointBody) : mistralMarkdown)
   },
 })
-assert(mistralRequests.length === 2 && mistralRequests[0].headers.Authorization === 'Bearer fixture-key' && !Object.hasOwn(mistralRequests[1].headers, 'Authorization') && mistralRequests.every(request => request.headers['accept-language'] === 'en'), 'Mistral sends Bearer auth only to its models endpoint')
+assert(mistralRequests.length === 3 && mistralRequests[0].headers.Authorization === 'Bearer fixture-key' && mistralRequests.slice(1).every(request => !Object.hasOwn(request.headers, 'Authorization')) && mistralRequests.every(request => request.headers['accept-language'] === 'en'), 'Mistral sends Bearer auth only to its models endpoint')
 const mistralAuthenticatedFeed = mergeFeed(mistralSeed, { ...mistralAuthenticated, provider: PROVIDERS.mistral }).feed
 const mistralCurrent = mistralAuthenticatedFeed.models.find(model => model.id === 'mistral-fixture-current')
 assert(mistralAuthenticatedFeed.models.find(model => model.id === 'mistral-medium-2508')?.shutdown === '2026-08-31' && mistralCurrent?.aliases?.includes('mistral-fixture-latest') && !mistralCurrent?.announced && !mistralCurrent?.shutdown, 'Mistral uses endpoint data only for current ids and aliases, never lifecycle dates')
@@ -3520,7 +3616,7 @@ const mistralKeyless = await loadProviderSources(PROVIDERS.mistral, {
   },
 })
 const mistralKeylessFeed = mergeFeed(mistralMerged.feed, { ...mistralKeyless, provider: PROVIDERS.mistral }).feed
-assert(mistralKeyless.currentIds === null && !mistralKeyless.endpointAvailable && mistralKeylessRequests.join() === PROVIDERS.mistral.deprecationsFetchUrl && mistralKeylessFeed.models.find(model => model.id === 'mistral-medium-2508')?.aliases?.includes('mistral-medium-latest'), 'keyless Mistral refresh reads only the public page and preserves committed aliases')
+assert(mistralKeyless.currentIds === null && !mistralKeyless.endpointAvailable && mistralKeylessRequests.join() === [PROVIDERS.mistral.deprecationsFetchUrl, PROVIDERS.mistral.deprecationsPageUrl].join() && mistralKeylessFeed.models.find(model => model.id === 'mistral-medium-2508')?.aliases?.includes('mistral-medium-latest'), 'keyless Mistral refresh reads only the public pages and preserves committed aliases')
 for (const aliases of ['not-an-array', ['bad alias'], [42]]) {
   let reason = ''
   try {
@@ -3834,11 +3930,39 @@ assert(Object.keys(mixedOutputs).every(publisher => mixedOutputs[publisher].gene
 assert(Object.keys(mixedOutputs).some(publisher => !mixedChanged(publisher)), 'mixed distributor write leaves at least one publisher feed semantically unchanged')
 
 const refreshWorkflow = fs.readFileSync(path.join(root, '.github/workflows/feed-refresh.yml'), 'utf8')
-for (const [output, file] of [['providers', 'provider-diff.md'], ['distributors', 'distributor-diff.md']]) {
-  assert(refreshWorkflow.includes(`if [ "\${{ steps.check.outputs.${output} }}" = "3" ] || grep -q '^## Source conflicts$' ${file}; then cat ${file};`), `workflow includes ${file} for source conflicts even when its check exits zero`)
+for (const [output, file] of [['provider_changed', 'provider-write-diff.md'], ['distributor_changed', 'distributor-write-diff.md']]) {
+  assert(refreshWorkflow.includes(`if [ "\${{ steps.written.outputs.${output} }}" = "true" ] || grep -q '^## Source conflicts$' ${file}; then cat ${file};`), `the PR body takes ${file} from the regeneration when it changed something or has source conflicts`)
 }
-assert(refreshWorkflow.includes('[ "$providers" -ne 0 ] && [ "$providers" -ne 3 ]') && refreshWorkflow.includes('exit code $providers'), 'workflow fails explicitly on unexpected provider refresh exit codes')
-assert(refreshWorkflow.includes('[ "$distributors" -ne 0 ] && [ "$distributors" -ne 3 ]') && refreshWorkflow.includes('exit code $distributors'), 'workflow fails explicitly on unexpected distributor refresh exit codes')
+const sourceCheckWorkflow = fs.readFileSync(path.join(root, '.github/workflows/source-check.yml'), 'utf8')
+const workflowStep = (text, name) => {
+  const start = text.indexOf(`- name: ${name}\n`)
+  const next = text.indexOf('\n      - ', start + 1)
+  return start < 0 ? '' : text.slice(start, next < 0 ? undefined : next)
+}
+reviewTest('feed-refresh workflow: partial refresh flow', () => {
+  for (const [step, command] of [
+    ['Check provider sources for changes', 'node refresh/refresh.mjs --check --allow-partial --report provider-check.json'],
+    ['Check distributor sources for changes', 'node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --check --allow-partial --report distributor-check.json'],
+    ['Regenerate provider feeds', 'node refresh/refresh.mjs --allow-partial --report provider-write.json > provider-write-diff.md'],
+    ['Regenerate distributor feeds', 'node refresh/refresh.mjs --distributor aws-bedrock,vertex-ai,azure-ai-foundry --allow-partial --report distributor-write.json > distributor-write-diff.md'],
+  ]) strictAssert.ok(workflowStep(refreshWorkflow, step).includes(command), step)
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Decide whether the feeds changed').includes('node scripts/feed-refresh-outcome.mjs --stage check'))
+  const confirm = workflowStep(refreshWorkflow, 'Confirm what the regeneration wrote')
+  strictAssert.ok(confirm.includes('node scripts/feed-refresh-outcome.mjs --stage write') && confirm.includes('cp held-back.json held-back-check.json') && confirm.includes('--check-held-back held-back-check.json'))
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Open feed refresh PR').includes('if [ -s held-back.md ]; then echo; cat held-back.md; fi'))
+  strictAssert.ok(!/cat (?:provider|distributor)-diff\.md/.test(workflowStep(refreshWorkflow, 'Open feed refresh PR')), 'the PR body never reuses a check-time diff')
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Create byte-exact refresh receipt').includes('--held-back-file held-back.json'))
+  for (const step of ['Create byte-exact refresh receipt', 'Upload refresh receipt', 'Record successful refresh check']) {
+    strictAssert.ok(workflowStep(refreshWorkflow, step).includes("if: success() && (steps.check.outputs.changed == 'true' || steps.check.outputs.partial != 'true')"), step)
+  }
+  const order = ['Upload refresh receipt', 'Fail the run for held-back sources', 'Resolve prior feed refresh failure', 'Report feed refresh failure'].map(name => refreshWorkflow.indexOf(`- name: ${name}\n`))
+  strictAssert.ok(order.every((index, position) => index > 0 && (position === 0 || index > order[position - 1])), 'the held-back failure runs after the receipt upload and before the recovery and failure steps')
+  strictAssert.ok(workflowStep(refreshWorkflow, 'Fail the run for held-back sources').includes('exit 1'))
+  const report = workflowStep(refreshWorkflow, 'Report feed refresh failure')
+  strictAssert.ok(report.includes('if: failure() || cancelled()') && report.includes('cat held-back.md') && report.includes('--body-file failure-body.md'))
+  strictAssert.ok(!sourceCheckWorkflow.includes('--allow-partial') && !sourceCheckWorkflow.includes('--report'), 'the daily source check never holds a source back')
+})
+assert(refreshWorkflow.includes('--provider-code "$PROVIDERS"') && refreshWorkflow.includes('--distributor-code "$DISTRIBUTORS"'), 'workflow hands both refresh exit codes to the outcome script, which fails on unexpected ones')
 assert(refreshWorkflow.includes('GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}'), 'workflow passes the Google models endpoint credential')
 assert(refreshWorkflow.match(/--distributor aws-bedrock,vertex-ai,azure-ai-foundry/g)?.length === 2, 'workflow checks and writes every implemented distributor')
 assert(refreshWorkflow.split('MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}').length === 3, 'workflow passes the Mistral credential to both check and regeneration')
@@ -3846,7 +3970,7 @@ assert(refreshWorkflow.split('COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}').le
 assert(refreshWorkflow.includes('--distributor aws-bedrock,vertex-ai'), 'workflow refreshes every implemented distributor')
 assert(refreshWorkflow.includes('issues: write') && refreshWorkflow.includes('if: failure() || cancelled()') && refreshWorkflow.includes('Feed refresh automation failed'), 'workflow gives failed or cancelled refreshes a durable issue')
 assert(/^    timeout-minutes: \d+$/m.test(refreshWorkflow), 'workflow bounds the refresh job so a stuck run is cancelled and reported')
-assert(refreshWorkflow.includes('gh issue comment "$issue" --body "$body"') && refreshWorkflow.includes('gh issue create --title "$title"'), 'workflow updates one failure issue instead of silently repeating failures')
+assert(refreshWorkflow.includes('gh issue comment "$issue" --body-file failure-body.md') && refreshWorkflow.includes('gh issue create --title "$title"'), 'workflow updates one failure issue instead of silently repeating failures')
 assert(refreshWorkflow.includes('Resolve prior feed refresh failure') && refreshWorkflow.includes('gh issue close "$issue" --reason completed'), 'a successful refresh resolves the prior failure issue')
 assert(refreshWorkflow.includes('$GITHUB_STEP_SUMMARY') && refreshWorkflow.includes('no material feed changes were found') && refreshWorkflow.includes('feed-generated date is intentionally unchanged'), 'a successful no-change refresh records an honest result without changing feed freshness')
 assert(refreshWorkflow.includes('node scripts/feed-refresh-receipt.mjs "${args[@]}"') && refreshWorkflow.includes('name: feed-refresh-receipt'), 'every successful refresh uploads a dependency-free receipt artifact')
@@ -4042,8 +4166,9 @@ assert(releaseWorkflow.includes('npm install -g npm@11.6.4') && releaseWorkflow.
 assert(releaseWorkflow.includes('npm pack --json --ignore-scripts') && releaseWorkflow.includes('verifyPackageIntegrity') && releaseWorkflow.includes('--expected-integrity "$RELEASE_INTEGRITY"'), 'release publication hashes exact tag bytes, publishes that tarball, and verifies registry integrity')
 assert(releaseWorkflow.includes('gh api --paginate --slurp') && releaseWorkflow.includes('node scripts/github-release-state.mjs') && releaseWorkflow.includes('isDraft !== false') && !releaseWorkflow.includes('if gh release view'), 'release existence lookup fails closed and accepts only a published stable GitHub release')
 const publicWorkflow = fs.readFileSync(path.join(root, '.github/workflows/public-contract.yml'), 'utf8')
-assert(publicWorkflow.includes('no successful feed-refresh receipt matches every feed currently on main') && publicWorkflow.includes('successful receipt-era refresh run $run_id has no downloadable receipt') && publicWorkflow.includes('refusing stale receipt fallback'), 'public contract advances only from the newest valid receipt and fails closed on missing or mismatching receipt-era artifacts')
-assert(publicWorkflow.includes('.status, .conclusion') && !publicWorkflow.includes('--status success') && publicWorkflow.includes('refusing fallback until a newer refresh succeeds'), 'newer failed, queued, or in-progress receipt-era refreshes block fallback to older clean receipts')
+const receiptResolver = fs.readFileSync(path.join(root, 'scripts/resolve-refresh-receipt.mjs'), 'utf8')
+assert(publicWorkflow.includes('node scripts/resolve-refresh-receipt.mjs') && receiptResolver.includes('no successful or held-back feed-refresh receipt matches every feed currently on main') && receiptResolver.includes('has no downloadable receipt; refusing fallback') && receiptResolver.includes('refusing stale receipt fallback'), 'public contract advances only from the newest valid receipt and fails closed on missing or mismatching receipt-era artifacts')
+assert(publicWorkflow.includes('--json databaseId,headSha,url,status,conclusion') && !publicWorkflow.includes('--status success') && receiptResolver.includes('refusing fallback until a newer refresh succeeds'), 'newer failed, queued, or in-progress receipt-era refreshes block fallback to older clean receipts unless a failed run carries a held-back marker')
 assert(publicWorkflow.includes('.isCrossRepository == false') && publicWorkflow.includes('startswith("feed-refresh/")') && publicWorkflow.includes('refusing to advance last_checked') && publicWorkflow.includes('pull-requests: read'), 'an unresolved same-repository material-change PR prevents later clean receipts without trusting fork branch names')
 assert(publicWorkflow.includes('Confirm this refresh event has not been superseded') && publicWorkflow.includes('it cannot roll the public contract back'), 'a delayed workflow_run event cannot deploy an older matching receipt after a newer refresh')
 assert(['lib/cli.mjs', 'lib/receipts.mjs', 'lib/validate-document.mjs', 'lib/validate-feed.mjs', 'refresh/diff.mjs'].every(file => publicWorkflow.includes(`- '${file}'`)), 'public contract redeploys when any transitive build dependency changes')
@@ -4135,12 +4260,221 @@ try {
   fs.rmSync(multiFailureDir, { recursive: true, force: true })
 }
 
+const partialDir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-partial-'))
+try {
+  const partialEnv = { ...process.env, MODEL_EOL_GENERATED: '2099-01-02T03:04:05Z' }
+  const brokenSources = (name, files) => {
+    const dir = path.join(partialDir, name)
+    fs.cpSync(fixtures, dir, { recursive: true })
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text)
+    return dir
+  }
+  const corruptBedrock = '<html><body><table><tr><th>Model ID</th><th>Legacy date</th></tr></table></body></html>'
+  const corruptAzure = '# Retirements\n\ncorrupt\n'
+  const openaiBroken = brokenSources('openai-broken', { 'openai-deprecations.md': corruptOpenAIMarkdown })
+  const distributorsBroken = brokenSources('distributors-broken', { 'bedrock-lifecycle.md': corruptBedrock, 'azure-model-retirement-schedule.md': corruptAzure })
+  const allBroken = brokenSources('all-broken', { 'openai-deprecations.md': corruptOpenAIMarkdown, 'azure-model-retirement-schedule.md': corruptAzure })
+  const refreshInto = (name, args, sources) => {
+    const out = path.join(partialDir, name)
+    const report = path.join(partialDir, `${name}-report.json`)
+    const result = run([...args, '--out', out, '--report', report, '--fixtures', sources], { env: partialEnv })
+    return { ...result, outDir: out, reportFile: report, report: fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : null }
+  }
+  const committedText = file => fs.readFileSync(path.join(root, 'feeds', file), 'utf8')
+  const outText = (run, file) => fs.readFileSync(path.join(run.outDir, file), 'utf8')
+  const providerFiles = Object.values(PROVIDERS).map(provider => provider.feedFile)
+  const heldSources = report => report?.held_back.map(item => item.source)
+  const viaEntries = (text, vias) => JSON.parse(text).models
+    .flatMap(model => (model.distributions ?? []).filter(item => vias.includes(item.via)).map(item => JSON.stringify([model.id, item])))
+    .sort()
+
+  const healthyProviders = refreshInto('healthy-providers', ['--provider', 'all'], fixtures)
+  assert(healthyProviders.code === 0 && healthyProviders.report?.status === 'ok' && healthyProviders.report.written === true && healthyProviders.report.held_back.length === 0 &&
+    JSON.stringify(healthyProviders.report.refreshed) === JSON.stringify(['openai', 'anthropic', 'google', 'mistral', 'cohere']), 'a healthy refresh writes an ok report that lists every refreshed source')
+  const healthyCheck = refreshInto('healthy-check', ['--provider', 'all', '--check', '--allow-partial'], fixtures)
+  assert([0, 3].includes(healthyCheck.code) && healthyCheck.report?.status === 'ok' && healthyCheck.report.check === true && healthyCheck.report.written === false &&
+    healthyCheck.report.changed === (healthyCheck.code === 3) && !fs.existsSync(healthyCheck.outDir), '--allow-partial without a failure keeps the --check exit codes and its report agrees with them')
+
+  const partialProviders = refreshInto('partial-providers', ['--provider', 'all', '--allow-partial'], openaiBroken)
+  assert(partialProviders.code === PARTIAL_EXIT_CODE && PARTIAL_EXIT_CODE === 4, 'a refresh that holds back a provider exits 4')
+  assert(partialProviders.err.includes('refresh failed for 1 source:\n- openai: ') && partialProviders.err.includes('partial refresh: held back openai; their committed entries are unchanged'), 'a partial refresh still prints the source failure in the usual format')
+  assert(outText(partialProviders, 'openai.json') === committedText('openai.json'), 'R1: a held-back provider feed is written byte-identical to the committed feed')
+  assert(providerFiles.filter(file => file !== 'openai.json').every(file => outText(partialProviders, file) === outText(healthyProviders, file)), 'R2: every healthy provider feed matches a fully healthy refresh of the same sources')
+  assert(partialProviders.report?.status === 'partial' && partialProviders.report.written === true && partialProviders.report.check === false &&
+    JSON.stringify(partialProviders.report.refreshed) === JSON.stringify(['anthropic', 'google', 'mistral', 'cohere']) &&
+    JSON.stringify(heldSources(partialProviders.report)) === JSON.stringify(['openai']) && partialProviders.report.held_back[0].error === corruptOpenAIMessage, 'the partial report lists the refreshed sources and the held-back source with its error')
+
+  const vertexOnly = refreshInto('vertex-only', ['--distributor', 'vertex-ai'], fixtures)
+  const partialDistributors = refreshInto('partial-distributors', ['--distributor', 'aws-bedrock,vertex-ai,azure-ai-foundry', '--allow-partial'], distributorsBroken)
+  assert(vertexOnly.code === 0 && partialDistributors.code === PARTIAL_EXIT_CODE && JSON.stringify(heldSources(partialDistributors.report)) === JSON.stringify(['aws-bedrock', 'azure-ai-foundry']) &&
+    JSON.stringify(partialDistributors.report.refreshed) === JSON.stringify(['vertex-ai']), 'a refresh that holds back two distributors exits 4 and names both')
+  assert(outText(partialDistributors, 'amazon.json') === committedText('amazon.json'), 'R1: the publisher feed of a held-back distributor is written byte-identical to the committed feed')
+  const heldVias = ['aws-bedrock', 'azure-ai-foundry']
+  const committedHeld = [...providerFiles, 'amazon.json'].flatMap(file => viaEntries(committedText(file), heldVias))
+  assert(committedHeld.length > 0 && JSON.stringify([...providerFiles, 'amazon.json'].flatMap(file => viaEntries(outText(partialDistributors, file), heldVias))) === JSON.stringify(committedHeld), 'R1: every committed distribution of a held-back distributor stays exactly as committed, and none is added')
+  assert(providerFiles.every(file => outText(partialDistributors, file) === outText(vertexOnly, file)), 'R2: the healthy distributor updates the publisher feeds exactly as it does alone')
+
+  const azureOnly = refreshInto('azure-only', ['--distributor', 'azure-ai-foundry'], fixtures)
+  const composed = refreshInto('composed', ['--provider', 'openai', '--distributor', 'azure-ai-foundry', '--allow-partial'], openaiBroken)
+  assert(azureOnly.code === 0 && composed.code === PARTIAL_EXIT_CODE && JSON.stringify(heldSources(composed.report)) === JSON.stringify(['openai']), 'a held-back provider composed with a healthy distributor exits 4')
+  assert(outText(composed, 'openai.json') === outText(azureOnly, 'openai.json'), 'R1: a healthy distributor merges into a held-back provider exactly as it merges into the committed feed')
+  const withoutDistributions = text => JSON.stringify(JSON.parse(text).models.map(({ distributions, ...model }) => model))
+  assert(withoutDistributions(outText(composed, 'openai.json')) === withoutDistributions(committedText('openai.json')), 'R1: a held-back provider keeps every committed model and lifecycle field')
+
+  const partialCheck = refreshInto('partial-check', ['--provider', 'all', '--check', '--allow-partial'], openaiBroken)
+  assert(partialCheck.code === PARTIAL_EXIT_CODE && !fs.existsSync(partialCheck.outDir) && partialCheck.report?.status === 'partial' && partialCheck.report.check === true &&
+    partialCheck.report.written === false && typeof partialCheck.report.changed === 'boolean', '--check --allow-partial exits 4, writes no feed, and reports whether the healthy sources changed')
+
+  const allFailed = refreshInto('all-failed', ['--provider', 'openai', '--distributor', 'azure-ai-foundry', '--allow-partial'], allBroken)
+  assert(allFailed.code === 1 && !fs.existsSync(allFailed.outDir) && allFailed.out === '' && allFailed.err.includes('refresh failed for 2 sources:') && !allFailed.err.includes('partial refresh'), 'R5: when every source fails, --allow-partial writes nothing, prints no diff, and fails as before')
+  assert(allFailed.report?.status === 'failed' && allFailed.report.written === false && allFailed.report.refreshed.length === 0 &&
+    JSON.stringify(heldSources(allFailed.report)) === JSON.stringify(['openai', 'azure-ai-foundry']), 'R5: the report of a run in which every source failed lists them all and nothing refreshed')
+
+  const strict = refreshInto('strict', ['--provider', 'all'], openaiBroken)
+  assert(strict.code === 1 && !fs.existsSync(strict.outDir) && strict.report?.status === 'failed' && strict.report.refreshed.length === 4, 'without --allow-partial one failing source still stops the run, and the report says so')
+
+  fs.writeFileSync(path.join(partialDir, 'stale-report.json'), '{"status":"ok"}\n')
+  const usageFailure = run(['--provider', 'nobody', '--report', path.join(partialDir, 'stale-report.json')])
+  assert(usageFailure.code !== 0 && fs.readFileSync(path.join(partialDir, 'stale-report.json'), 'utf8') === '{"status":"ok"}\n', 'a usage error exits before touching the report')
+  const early = run(['--provider', 'all', '--check', '--allow-partial', '--report', path.join(partialDir, 'stale-report.json'), '--fixtures', fixtures], { env: { ...partialEnv, MODEL_EOL_CROSS_CHECKS: 'bogus' } })
+  assert(early.code === 1 && !fs.existsSync(path.join(partialDir, 'stale-report.json')), 'a run that fails before any source is read leaves no stale report behind')
+
+  const outcomeScript = path.join(root, 'scripts', 'feed-refresh-outcome.mjs')
+  const outcomeRun = (name, stage, providerCode, providerReport, distributorCode, distributorReport) => {
+    const output = path.join(partialDir, `${name}-output.txt`)
+    const json = path.join(partialDir, `${name}-held-back.json`)
+    const markdown = path.join(partialDir, `${name}-held-back.md`)
+    const result = spawnSync(process.execPath, [outcomeScript, '--stage', stage, '--provider-code', String(providerCode), '--provider-report', providerReport, '--distributor-code', String(distributorCode), '--distributor-report', distributorReport, '--held-back-json', json, '--held-back-markdown', markdown, '--github-output', output], { encoding: 'utf8' })
+    const outputs = fs.existsSync(output) ? Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('='))) : {}
+    return { ...result, outputs, heldBack: fs.existsSync(json) ? JSON.parse(fs.readFileSync(json, 'utf8')) : null, markdown: fs.existsSync(markdown) ? fs.readFileSync(markdown, 'utf8') : null }
+  }
+  const missing = path.join(partialDir, 'no-such-report.json')
+  const partialOutcome = outcomeRun('outcome-partial', 'check', partialCheck.code, partialCheck.reportFile, healthyCheck.code, healthyCheck.reportFile)
+  assert(partialOutcome.status === 0 && partialOutcome.outputs.status === 'partial' && partialOutcome.outputs.partial === 'true' && partialOutcome.outputs.held_back === 'openai' &&
+    partialOutcome.outputs.changed === String(partialCheck.report.changed || healthyCheck.code === 3), 'the workflow outcome of a partial provider check is partial, with the changed flag of the healthy sources')
+  assert(JSON.stringify(partialOutcome.heldBack) === JSON.stringify(partialCheck.report.held_back) && partialOutcome.markdown.startsWith('## Held back sources') && partialOutcome.markdown.includes(corruptOpenAIMessage), 'the workflow outcome writes the held-back list for the receipt and the PR body')
+  const heldInvocation = outcomeRun('outcome-held', 'write', allFailed.code, allFailed.reportFile, 0, healthyProviders.reportFile)
+  assert(heldInvocation.status === 0 && heldInvocation.outputs.status === 'partial' && heldInvocation.outputs.held_back === 'openai,azure-ai-foundry', 'an invocation whose every source failed is held back when the other invocation refreshed')
+  const bothHeld = outcomeRun('outcome-both-held', 'check', allFailed.code, allFailed.reportFile, allFailed.code, allFailed.reportFile)
+  assert(bothHeld.status === 1 && bothHeld.outputs.status === 'failed' && bothHeld.stderr.includes('every source failed - no feed written'), 'R5: the workflow outcome fails when no source was refreshed')
+  const strictOutcome = outcomeRun('outcome-strict', 'check', strict.code, strict.reportFile, 0, healthyProviders.reportFile)
+  assert(strictOutcome.status === 1 && strictOutcome.stderr.includes('provider refresh failed with exit code 1 - no feed written'), 'a failure without --allow-partial stays fatal in the workflow outcome')
+  const noReport = outcomeRun('outcome-no-report', 'check', 0, missing, 0, healthyProviders.reportFile)
+  assert(noReport.status === 1 && noReport.stderr.includes('provider refresh failed with exit code 0 and wrote no report'), 'a refresh that wrote no report is fatal in the workflow outcome')
+  const noCode = outcomeRun('outcome-no-code', 'check', '', healthyProviders.reportFile, 0, healthyProviders.reportFile)
+  assert(noCode.status === 1 && noCode.stderr.includes('provider refresh recorded no exit code'), 'a step that recorded no exit code is fatal in the workflow outcome')
+} finally {
+  fs.rmSync(partialDir, { recursive: true, force: true })
+}
+
+reviewTest('refresh outcome: each invocation state follows from its exit code and its report together', () => {
+  const report = (status, refreshed, held, changed = false) => ({ status, check: true, written: false, changed, refreshed, held_back: held.map(source => ({ source, error: `${source} broke` })) })
+  strictAssert.equal(invocationOutcome('provider', '3', report('ok', ['openai'], []), 'check').changed, true)
+  strictAssert.equal(invocationOutcome('provider', '0', report('ok', ['openai'], [], true), 'write').changed, true)
+  strictAssert.equal(invocationOutcome('provider', '4', report('partial', ['openai'], ['google'], true), 'check').state, 'partial')
+  strictAssert.equal(invocationOutcome('provider', '1', report('failed', [], ['openai']), 'check').state, 'held')
+  strictAssert.equal(invocationOutcome('provider', '2', report('failed', [], ['openai']), 'check').state, 'held')
+  for (const [code, document] of [
+    ['4', report('ok', ['openai'], [])],
+    ['0', report('partial', ['openai'], ['google'])],
+    ['4', report('partial', [], ['google'])],
+    ['1', report('failed', ['openai'], ['google'])],
+    ['1', report('ok', ['openai'], [])],
+    ['3', report('failed', [], ['openai'])],
+    ['4', null],
+    ['x', report('ok', ['openai'], [])],
+  ]) strictAssert.equal(invocationOutcome('provider', code, document, 'check').state, 'fatal', `${code} ${JSON.stringify(document)}`)
+  const ok = invocationOutcome('distributor', '0', report('ok', ['vertex-ai'], []), 'check')
+  const changedProvider = invocationOutcome('provider', '3', report('ok', ['openai'], []), 'check')
+  strictAssert.deepEqual(refreshOutcome([changedProvider, ok]), { status: 'healthy', changed: true, changedBy: { provider: true, distributor: false }, partial: false, heldBack: [], reasons: [] })
+  strictAssert.equal(refreshOutcome([invocationOutcome('provider', '1', report('failed', [], ['openai']), 'check'), ok]).status, 'partial')
+  strictAssert.equal(refreshOutcome([invocationOutcome('provider', '9', null, 'check'), invocationOutcome('distributor', '4', report('partial', ['vertex-ai'], ['aws-bedrock']), 'check')]).status, 'failed')
+})
+
+reviewTest('refresh outcome: the held-back markdown fences each error so it cannot escape into the PR or issue body', () => {
+  strictAssert.equal(heldBackMarkdown([]), '')
+  const markdown = heldBackMarkdown([{ source: 'mistral', error: 'bad row\n~~~~\n@someone ~~~~~ end' }])
+  strictAssert.ok(markdown.includes('- `mistral`\n\n~~~~~~text\nbad row\n~~~~\n@someone ~~~~~ end\n~~~~~~\n'), markdown)
+})
+
+reviewTest('refresh outcome: a source that changes state between the check and the regeneration is reported in both directions', () => {
+  const held = (...sources) => sources.map(source => ({ source, error: `${source} broke` }))
+  strictAssert.deepEqual(heldBackDrift(held('openai'), []), { recovered: ['openai'], newlyHeld: [] })
+  strictAssert.deepEqual(heldBackDrift([], held('mistral')), { recovered: [], newlyHeld: ['mistral'] })
+  strictAssert.deepEqual(heldBackDrift(held('openai', 'mistral'), held('mistral', 'azure-ai-foundry')), { recovered: ['openai'], newlyHeld: ['azure-ai-foundry'] })
+  strictAssert.deepEqual(heldBackDrift(held('mistral'), held('mistral')), { recovered: [], newlyHeld: [] })
+  strictAssert.equal(driftMarkdown({ recovered: [], newlyHeld: [] }), '')
+  const both = driftMarkdown({ recovered: ['openai'], newlyHeld: ['azure-ai-foundry'] })
+  strictAssert.ok(both.startsWith('## Sources that changed state between the check and the regeneration') && both.includes('so this PR refreshes them: `openai`.') && both.includes('so this PR holds them back: `azure-ai-foundry`.'), both)
+  strictAssert.equal(fenceFor('no tildes'), '~~~~')
+  strictAssert.equal(fenceFor('a ~~~~~ b ~~ c'), '~~~~~~')
+})
+
+reviewTest('refresh outcome CLI: the write stage compares the held-back sources with the check and fails nothing itself', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-drift-'))
+  try {
+    const write = (file, value) => fs.writeFileSync(path.join(dir, file), typeof value === 'string' ? value : JSON.stringify(value))
+    const report = (status, refreshed, held, changed) => ({ status, check: false, written: status !== 'failed', changed, refreshed, held_back: held.map(source => ({ source, error: `${source} broke` })) })
+    const runWrite = (name, providerCode, providerReport, checkHeldBack) => {
+      write(`${name}-provider.json`, providerReport)
+      write(`${name}-distributor.json`, report('ok', ['vertex-ai'], [], false))
+      write(`${name}-check-held-back.json`, checkHeldBack)
+      const output = path.join(dir, `${name}-output.txt`)
+      const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'feed-refresh-outcome.mjs'), '--stage', 'write',
+        '--provider-code', String(providerCode), '--provider-report', path.join(dir, `${name}-provider.json`),
+        '--distributor-code', '0', '--distributor-report', path.join(dir, `${name}-distributor.json`),
+        '--check-held-back', path.join(dir, `${name}-check-held-back.json`),
+        '--held-back-json', path.join(dir, `${name}-held-back.json`), '--held-back-markdown', path.join(dir, `${name}-held-back.md`),
+        '--github-output', output], { encoding: 'utf8' })
+      const outputs = fs.existsSync(output) ? Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])) : {}
+      const markdown = fs.existsSync(path.join(dir, `${name}-held-back.md`)) ? fs.readFileSync(path.join(dir, `${name}-held-back.md`), 'utf8') : ''
+      return { ...result, outputs, markdown }
+    }
+    const recovered = runWrite('recovered', 0, report('ok', ['openai', 'anthropic'], [], true), [{ source: 'openai', error: 'HTTP 503' }])
+    strictAssert.equal(recovered.status, 0, recovered.stderr)
+    strictAssert.deepEqual([recovered.outputs.status, recovered.outputs.partial, recovered.outputs.drift, recovered.outputs.recovered, recovered.outputs.newly_held, recovered.outputs.provider_changed, recovered.outputs.distributor_changed], ['healthy', 'false', 'true', 'openai', '', 'true', 'false'])
+    strictAssert.ok(recovered.markdown.includes('so this PR refreshes them: `openai`.') && !recovered.markdown.includes('## Held back sources'), recovered.markdown)
+    strictAssert.equal(fs.readFileSync(path.join(dir, 'recovered-held-back.json'), 'utf8'), '[]\n')
+    strictAssert.match(recovered.stderr, /failed at the check but read at the regeneration: openai/)
+    const newlyHeld = runWrite('newly-held', 4, report('partial', ['anthropic'], ['openai'], true), [])
+    strictAssert.equal(newlyHeld.status, 0, newlyHeld.stderr)
+    strictAssert.deepEqual([newlyHeld.outputs.status, newlyHeld.outputs.partial, newlyHeld.outputs.drift, newlyHeld.outputs.recovered, newlyHeld.outputs.newly_held], ['partial', 'true', 'true', '', 'openai'])
+    strictAssert.ok(newlyHeld.markdown.startsWith('## Held back sources') && newlyHeld.markdown.includes('so this PR holds them back: `openai`.'), newlyHeld.markdown)
+    const steady = runWrite('steady', 4, report('partial', ['anthropic'], ['openai'], true), [{ source: 'openai', error: 'still broken' }])
+    strictAssert.deepEqual([steady.outputs.partial, steady.outputs.drift], ['true', 'false'])
+    strictAssert.ok(!steady.markdown.includes('changed state'), steady.markdown)
+    const misused = spawnSync(process.execPath, [path.join(root, 'scripts', 'feed-refresh-outcome.mjs'), '--stage', 'check', '--provider-report', 'x', '--distributor-report', 'y', '--check-held-back', 'z'], { encoding: 'utf8' })
+    strictAssert.equal(misused.status, 2, misused.stderr)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+reviewTest('refresh outcome: a missing report reads as null and a malformed one is refused', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-outcome-'))
+  try {
+    strictAssert.equal(readRefreshReport(path.join(dir, 'none.json')), null)
+    const bad = path.join(dir, 'bad.json')
+    fs.writeFileSync(bad, '{"status":"partial","changed":true,"refreshed":["openai"],"held_back":[{"source":"google"}]}')
+    strictAssert.throws(() => readRefreshReport(bad), /malformed/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+reviewTest('refresh CLI: --allow-partial is opt-in and --report needs a path', () => {
+  strictAssert.equal(parseRefreshArgs([]).allowPartial, false)
+  strictAssert.equal(parseRefreshArgs(['--allow-partial']).allowPartial, true)
+  strictAssert.throws(() => parseRefreshArgs(['--report', '']), /--report needs a file path/)
+  strictAssert.match(usage(), /--allow-partial/)
+})
+
 const exitCoded = (message, exitCode) => Object.assign(new Error(message), { exitCode })
 const sameCodeError = sourceFailureError([{ source: 'openai', error: exitCoded('first', 2) }, { source: 'google', error: exitCoded('second', 2) }])
 assert(sameCodeError.message === 'refresh failed for 2 sources:\n- openai: first\n- google: second' && sameCodeError.exitCode === 2, 'source failures that share an exit code keep it')
 assert(sourceFailureError([{ source: 'openai', error: exitCoded('first', 2) }, { source: 'google', error: new Error('second') }]).exitCode === 1, 'source failures with mixed exit codes exit 1')
-for (const code of [0, 3]) {
-  assert(sourceFailureError([{ source: 'openai', error: exitCoded('first', code) }, { source: 'google', error: exitCoded('second', code) }]).exitCode === 1, `source failures that share exit code ${code} exit 1, never a healthy --check code`)
+for (const code of [0, 3, PARTIAL_EXIT_CODE]) {
+  assert(sourceFailureError([{ source: 'openai', error: exitCoded('first', code) }, { source: 'google', error: exitCoded('second', code) }]).exitCode === 1, `source failures that share exit code ${code} exit 1, never a healthy --check code or the partial code`)
 }
 
 const corruptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-corrupt-'))
@@ -4932,7 +5266,7 @@ reviewTest('Markdown source: an OpenAI page that is empty, has no pipe table, or
   const sources = await loadProviderSources(PROVIDERS.openai, { env: {}, notice: () => {}, fetchImpl: async url => { requested.push(url); return responseFor(openaiMarkdown) } })
   assert(
     PROVIDERS.openai.deprecationsFetchUrl === `${PROVIDERS.openai.deprecationsUrl}.md`
-      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.openai.deprecationsFetchUrl])
+      && JSON.stringify(requested) === JSON.stringify([PROVIDERS.openai.deprecationsFetchUrl, PROVIDERS.openai.deprecationsPageUrl])
       && sources.deprecations.length === openaiMdParse(openaiMarkdown).length
       && sources.deprecations.every(record => record.source === PROVIDERS.openai.deprecationsUrl),
     'OpenAI deprecations are fetched from the Markdown copy and cite the human page',

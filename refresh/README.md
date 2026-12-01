@@ -12,7 +12,8 @@ the weekly workflow uses this code, see [docs/FEEDS.md](../docs/FEEDS.md).
 | `azure-models-api.mjs` | The Azure models API reader and its comparison with the Azure retirement page. |
 | `bedrock-models-api.mjs` | The Bedrock `ListFoundationModels` reader and its comparison with the Bedrock lifecycle page. |
 | `aws-sigv4.mjs` | AWS Signature Version 4 request signing with `node:crypto`, checked against the AWS SigV4 test suite. |
-| `cross-checks.mjs` | Reads `MODEL_EOL_CROSS_CHECKS`, the policy for a failed cross-check, for the Anthropic, Azure, and Bedrock models API readers and for `refresh.mjs`, which refuses an unknown value before reading any source. |
+| `cross-checks.mjs` | Reads `MODEL_EOL_CROSS_CHECKS`, the policy for a failed cross-check, for the Anthropic, Azure, and Bedrock models API readers, for the HTML page fallback, and for `refresh.mjs`, which refuses an unknown value before reading any source. |
+| `representations.mjs` | Reads a page source from its Markdown copy with its HTML page as the fallback, and compares the two when both parse. |
 | `markdown.mjs` | Strict reader for GitHub-flavored Markdown pipe tables, with an HTML rendering for the HTML row readers, and the line preparation and block checks the Markdown converters share. |
 | `fetch.mjs` | Bounded HTTP fetches (30-second deadline, 8 MiB limit) for Anthropic model pages and distributor pages. It re-exports `lib/fetch-bounded.mjs`, which the bot's `--feeds-url` download also uses. |
 | `diff.mjs` | The semantic diff used for `--check` and for refresh PR bodies. |
@@ -37,7 +38,68 @@ nothing:
 
 A failed source doesn't hide the others. The run still reads every selected
 publisher and distributor, then fails with one error that lists each failed
-source and its message, and writes no feed and no diff.
+source and its message, and writes no feed and no diff. With `--allow-partial`
+the run holds the failed sources back instead; see
+[Partial refresh](#partial-refresh).
+
+## Partial refresh
+
+`--allow-partial` keeps one broken parser from freezing every feed. A failed
+source is held back and the healthy sources are refreshed:
+
+- A held-back publisher's feed is its committed feed. Its models, aliases, and
+  lifecycle fields keep their committed values. Distributors that were read in
+  the same run still merge into it, exactly as they merge into the committed
+  feed in a distributor-only run.
+- A held-back distributor is not merged at all, so every distribution with its
+  `via` stays exactly as committed: none is added, changed, or removed. The
+  Amazon feed, which only Bedrock writes, keeps its committed bytes.
+- The run prints the diff of the healthy sources, writes their feeds, prints
+  the usual `refresh failed for N sources:` error to stderr followed by a
+  `partial refresh: held back ...` line, and exits 4.
+- When every selected source fails, the run writes nothing, prints no diff,
+  and fails exactly as it does without the flag.
+- A generated feed that fails validation still stops the run and writes
+  nothing, because a feed file can hold data from several sources.
+
+The weekly refresh runs its provider and distributor invocations with the
+flag. The daily source check doesn't, so any failed source still fails it.
+
+`--report FILE` writes a JSON summary of the run, with or without
+`--allow-partial`. It is written when the run succeeds, holds sources back, or
+fails because of its sources. It is removed at the start of the run, so a run
+that stops for any other reason, such as a bad `MODEL_EOL_CROSS_CHECKS` value
+or a generated feed that fails validation, leaves no report at all. The weekly
+refresh treats a missing report as a failure.
+
+| Field | Meaning |
+|---|---|
+| `status` | `ok`, `partial` (some sources held back), or `failed` (source failures stopped the run). |
+| `check` | Whether the run was `--check`. |
+| `written` | Whether feeds were written to `--out`. |
+| `changed` | Whether the healthy sources changed any feed materially. |
+| `refreshed` | The sources that were read, in run order. |
+| `held_back` | `{ "source", "error" }` for each failed source, in run order. |
+
+Exit codes:
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every source was read. Without `--check`, the feeds were written. |
+| 1 | Failure. Nothing was written. A set of source failures that share another exit code (such as 2) keeps it. |
+| 2 | An unknown or malformed flag. |
+| 3 | `--check` only: every source was read and the feeds changed materially. |
+| 4 | `--allow-partial` only: at least one source was held back and at least one was read. Without `--check`, the healthy sources' feeds were written. The report's `changed` says whether they changed anything. |
+
+A source failure never exits 0, 3, or 4, whatever exit code its error carries.
+
+A partial refresh changes what a feed's `generated` timestamp means. It is the
+time of the last refresh that changed that file materially. It doesn't mean
+that every source contributing to the file was read at that time: a held-back
+publisher's file can get a new `generated` because a healthy distributor
+changed its distributions, while its own lifecycle fields are still what an
+earlier run read. A file whose data didn't change keeps its committed
+`generated`, so a held-back source alone never moves it.
 
 A few rows are skipped rather than stopping the run, and the sections below
 say which: OpenAI endpoint and product rows, Gemini cells without a usable ID,
@@ -72,6 +134,60 @@ read in one request.
 A change that makes a parser accept more input has to show that the new input
 can't produce a row bound to the wrong model. Add a fixture that would have
 produced a misaligned row and assert that it is refused.
+
+## Markdown copy and HTML page
+
+Most sources publish the same page twice: the HTML page people read and a
+Markdown copy, which the refresh prefers because it is smaller and has no
+layout markup. Either one can break on its own, as the Mistral Markdown copy
+did in November 2026 when it lost its tables. So each source that has a
+working parser for both reads both:
+
+| Source | Markdown copy | HTML page |
+|---|---|---|
+| OpenAI | `deprecations.md` | `deprecations` |
+| Anthropic | `model-deprecations.md` | `model-deprecations` |
+| Mistral | `models.md` | `models` |
+| Cohere | `deprecations.md` | `deprecations` |
+| Vertex AI | `model-versions.md.txt` | `model-versions` |
+| Azure AI Foundry | `model-retirement-schedule` with `Accept: text/markdown` | `model-retirement-schedule` |
+
+Google and Bedrock read only their Markdown copy. Google's HTML page is a
+script shell with no tables. Bedrock has no HTML parser, and its model cards
+would double the number of fetches. Azure serves both copies from one URL and
+returns Markdown only for `Accept: text/markdown`, so its page fetch sends no
+such header.
+
+- Both are fetched, one extra request per source. Anthropic's model pages and
+  the Bedrock cards are read once, as before.
+- The Markdown result is used when it parses. When it doesn't, the HTML
+  result is used, with `warning: <source> Markdown copy failed (...); the HTML
+  page <url> was used instead` and a line under "Source conflicts".
+- When neither parses, the source fails with one error that names both URLs
+  and both messages.
+- When both parse, their records are compared on model IDs (including
+  section, version, and aliases), `announced`, `shutdown`, `date_precision`,
+  status and lifecycle, and replacement IDs. Prose such as notes and the
+  `source` URL is left out, because the two copies differ in punctuation, and
+  so are record order and the order of aliases and replacement options. Any
+  difference is a source conflict that names the records; the Markdown result
+  is kept.
+- When the HTML page fails but the Markdown copy parses, the Markdown result
+  is used and the failure is a source conflict, because the next break of the
+  Markdown copy would have no fallback.
+- `MODEL_EOL_CROSS_CHECKS=strict`, which the daily source check sets, turns
+  each of these conflicts into a failure of the source, so the "Source check
+  failed" issue fires while the weekly refresh still regenerates from the
+  representation that parses.
+- A fixture run reads the HTML page only when the fixture directory has one:
+  `<provider>-deprecations-page.html` for a publisher, or
+  `vertex-model-versions.html` for Vertex AI. Otherwise it reads the Markdown
+  copy alone, as a live run did before.
+
+The structure check below fingerprints only the Markdown copies. The HTML
+page parsers check their table headers as strictly as the Markdown ones, and
+the record comparison above catches an HTML page that drifts from its
+Markdown copy, which a header fingerprint would not.
 
 ## Markdown pipe tables
 
@@ -433,8 +549,9 @@ feed cite the human page as `source`. The page has no announcement dates.
 
 The refresh reads the Markdown copy of the
 [Mistral models page](https://docs.mistral.ai/models), fetched from
-`https://docs.mistral.ai/models.md`. Records cite the page itself. It reads the
-page's pipe tables directly, following the
+`https://docs.mistral.ai/models.md`, with the page itself as the
+[fallback](#markdown-copy-and-html-page). Records cite the page itself. It
+reads the page's pipe tables directly, following the
 [Markdown pipe table](#markdown-pipe-tables) rules, so a misaligned row stops
 the run with its line number.
 
@@ -458,6 +575,34 @@ the run with its line number.
   in dates or replacement stop the run.
 - An HTML body, an HTML `<table>` in the Markdown, or a page without a
   lifecycle table with rows stops the run.
+
+The HTML page parser reads the visible "Deprecated & retired models" table,
+not the app data embedded in the page's scripts, which is an internal format.
+Its records have the same shape as the Markdown parser's.
+
+- The table's header is exactly Model, Version, API, Deprecation, Retirement,
+  Alternative, and the nearest heading above it mentions deprecation or
+  retirement. Any other table whose labels look like a lifecycle table, as in
+  the Markdown rules, stops the run, and so do merged cells and a row without
+  six data cells. Script, style, and template elements and comments are not
+  read.
+- The API cell holds one inline code chip per ID. The first chip is the model
+  ID and must not end in `-latest`. Each later chip must be an alias of that
+  same model: a `-latest` alias (`codestral-latest`), the model ID without a
+  one-word vendor prefix (`glm-5-2` after `zai-glm-5-2`), or the model ID
+  without its four-digit snapshot (`open-mistral-nemo` after
+  `open-mistral-nemo-2407`). Aliases are not recorded, as the Markdown copy
+  listed only the model ID. Any other later chip, such as a second snapshot
+  (`mistral-small-2503` after `mistral-small-2501`) or an alias listed before
+  its model, stops the run rather than drop a model or bind dates to an alias.
+  Text outside a chip, a chip that isn't a valid ID, or a nested chip also
+  stops the run. A cell with only `-` is a row without an API ID, which is
+  skipped and reported with its version.
+- The page has no Status column. The Markdown copy's Status added no field to
+  a record, only checks, so nothing is derived in its place: a row in this
+  table is deprecated or retired by being there.
+- Dates, the alternative note, duplicate rows, and shutdown before
+  announcement follow the Markdown rules. An Alternative of `-` means none.
 
 ## Cohere
 
@@ -566,11 +711,26 @@ Card parsing:
 - Any table cell that mentions Legacy, EOL, retirement, or end of life must read
   exactly `Legacy (EOL: <date>)` or `EOL: <date>` and match the Model EOL date.
   Image alt text, link titles, and raw tags and their attributes count as cell
-  text; Bedrock IDs and URLs don't.
+  text; Bedrock IDs and URLs don't. When the Model lifecycle line reads
+  `EOL: <date> (certain regions)`, the date applies only in some Regions, so a
+  cell may show a later date but never an earlier one.
 - The feed has no Region dimension, so a card whose lifecycle reads `Legacy in
   <regions>; Active in other Regions` is legacy, with the EOL date given as
-  `<date> (<regions> only)`. The two Region lists must match. Every other
-  region-qualified form stops the run.
+  `<date> (<regions> only)`. The two Region lists must match.
+- A Model EOL date may also give a base date followed by later or earlier dates
+  for named Region groups: `April 8, 2027 (April 27, 2027 in AWS GovCloud
+  (US))`. Clauses are `<date> in <group>`, separated by `;` or `,` inside one
+  parenthesis or spread over several. A group is a name from a fixed list
+  (`AWS GovCloud (US)`, `AWS GovCloud (US-East)`, `AWS GovCloud (US-West)`) or
+  a list of Region codes (`us-gov-east-1 and us-gov-west-1`). An unknown group
+  name, a Region in two clauses, or a clause that repeats the base date stops
+  the run. Every Region-table cell that shows an EOL must be in a row that
+  starts with a Region code and must equal its group's date, or the base date
+  for a Region in no group. Each named group needs at least one such row. The
+  feed records the earliest of all the dates, so no Region is warned late, and
+  every date must be on or after the "EOL no sooner than" floor. The later
+  Regional dates don't appear in the diff. Every other region-qualified form
+  stops the run.
 - Cards with no lifecycle fields or no day-precision date are listed under
   "Model cards without lifecycle fields" and emit notices.
 - Links from the card index, as Markdown links, reference definitions, or
@@ -804,6 +964,31 @@ Page rules:
   down from the `##` level. The page intro under the `#` title is not read,
   because it says the Replacement column is "the target for automatic
   upgrades". Rows without a date are not affected.
+- Wording that only ever qualifies a date or value ("no earlier than",
+  "earliest", "or later", "not before", "at least", "until further notice",
+  "subject to change", "may change", "tentative", "approximate", "estimate",
+  "expected to", "to be announced", "TBD", "retires later", "on or about",
+  "targeting") counts in any sentence. So does a word that judges a date when
+  it is attached to a date noun: "dates are provisional", "the schedule is a
+  draft", "projected retirement", "timing varies by region", but not
+  "preliminary evaluations" or "availability varies by region". Phrases such
+  as "may happen earlier" or "retires around" count; "as noted earlier" does
+  not. Words with common other senses ("starting", "begin", "roll out",
+  "phased", "planned", "target", "gradually", "staggered", "within a few
+  weeks of the listed date") count only in a sentence about timing or in
+  the sentence just before or after one, so "consider these starting points"
+  for a replacement doesn't stop the run. A sentence is about timing when it
+  has a year, a month name, or a word such as retire, deprecate, end of life,
+  EOL, shut down, wind down, offboard, decommission, disable, unavailable,
+  cutoff, lifecycle, until, upgrade, date, schedule, timing, window, day,
+  month, year, table, column, entries, or values. "Listed" is not one,
+  because the page writes "the listed replacement". A model version written as
+  `gpt-5.4 (2026-03-05)` is a name, not a time, but `Q3 (...)`,
+  `FY27 (...)`, and `FY-27 (...)` are times. Sentences end at `.`, `!`, or
+  `?` followed by a space and a capital letter, but not after an abbreviation
+  (`e.g.`, `U.S.`, `Sept.`), so a footnote marker, a lowercase word, or a list
+  item without a full stop joins the text around it. The paragraph of a
+  footnote that the date cell cites is checked in full.
 - Footnote markers in the version and lifecycle columns stop the run, and so do
   model-column markers in publisher sections.
 - Fine-tuning tables and other unrelated tables are skipped. Header drift in a
@@ -890,7 +1075,10 @@ Start from the closest existing parser and keep its shape: strict table
 identity, ID grammar checks, and a thrown error whenever the page doesn't look
 the way the parser expects.
 
-1. Record the live page as a fixture under `test/fixture/`.
+1. Record the live page as a fixture under `test/fixture/`. When the source
+   has both a Markdown copy and an HTML page, write a parser for each and
+   [wire the HTML page as the fallback](#markdown-copy-and-html-page) once both
+   parse the live page with the same records.
 2. Write tests against the fixture. `node refresh/test/run.mjs` runs only the
    refresh tests.
 3. Run `node refresh/shapes.mjs --write` so the structure snapshot covers the

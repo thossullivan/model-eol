@@ -36,6 +36,7 @@ import {
 } from './markdown.mjs'
 
 import { assertIsoDate, dateCandidates, dateFromText, MODEL_ID_PATTERN, rowLifecycleLabel, sectionProse, stripComments } from './providers.mjs'
+import { readPageSource } from './representations.mjs'
 
 export { MAX_SOURCE_BODY_BYTES as MAX_DISTRIBUTOR_BODY_BYTES } from './fetch.mjs'
 
@@ -71,12 +72,16 @@ export const DISTRIBUTORS = {
     sourceUrl: VERTEX_MODEL_VERSIONS_URL,
     sourceFetchUrl: VERTEX_MODEL_VERSIONS_MARKDOWN_URL,
     fixture: 'vertex-model-versions.md',
+    pageUrl: VERTEX_MODEL_VERSIONS_URL,
+    pageFixture: 'vertex-model-versions.html',
   },
   'azure-ai-foundry': {
     name: 'azure-ai-foundry',
     sourceUrl: AZURE_MODEL_RETIREMENT_SCHEDULE_URL,
     sourceHeaders: { Accept: 'text/markdown' },
     fixture: 'azure-model-retirement-schedule.md',
+    pageUrl: AZURE_MODEL_RETIREMENT_SCHEDULE_URL,
+    pageFixture: 'azure-model-retirement-schedule-page.html',
   },
 }
 
@@ -498,6 +503,60 @@ const BEDROCK_CARD_DAY = new RegExp(`^${BEDROCK_CARD_MONTH} \\d{1,2}, (?:19|20)\
 const BEDROCK_CARD_MONTH_ONLY = new RegExp(`^${BEDROCK_CARD_MONTH} (?:19|20)\\d{2}$`, 'i')
 const BEDROCK_CARD_NO_EOL = /^(?:N\/A|Not announced\.?)$/
 const BEDROCK_CARD_ORDINAL_DAY = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)? (${BEDROCK_CARD_MONTH}) ((?:19|20)\\d{2})$`, 'i')
+const BEDROCK_REGION_GROUPS = new Map([
+  ['AWS GovCloud (US)', ['us-gov-east-1', 'us-gov-west-1']],
+  ['AWS GovCloud (US-East)', ['us-gov-east-1']],
+  ['AWS GovCloud (US-West)', ['us-gov-west-1']],
+])
+const BEDROCK_CARD_REGION = '[a-z]{2}(?:-gov)?-[a-z]+-\\d'
+const BEDROCK_CARD_ROW_REGION = new RegExp(`^(${BEDROCK_CARD_REGION})(?: \\(|$)`)
+const BEDROCK_CARD_REGION_LIST = new RegExp(`^${BEDROCK_CARD_REGION}(?:(?:, | and |, and )${BEDROCK_CARD_REGION})*$`)
+const BEDROCK_CARD_DATE_TEXT = `${BEDROCK_CARD_MONTH} \\d{1,2}, (?:19|20)\\d{2}`
+const BEDROCK_CARD_GROUPED_BASE = new RegExp(`^${BEDROCK_CARD_DATE_TEXT}(?= \\()`, 'i')
+const BEDROCK_CARD_REGIONAL_CLAUSE = new RegExp(`^(${BEDROCK_CARD_DATE_TEXT}) in (.+)$`, 'i')
+const BEDROCK_CARD_CLAUSE_BREAK = new RegExp(`; |, (?=${BEDROCK_CARD_DATE_TEXT} in )`, 'i')
+
+function bedrockRegionGroup(text) {
+  const named = BEDROCK_REGION_GROUPS.get(text)
+  if (named) return named
+  if (BEDROCK_CARD_REGION_LIST.test(text)) return text.split(/, and |, | and /)
+  throw new Error(`unknown Region group "${text}" in Model EOL date`)
+}
+
+/** A base date followed by one or more "(<date> in <Region group>)" parentheses, as a base date and a date per Region. */
+function bedrockGroupedEol(value) {
+  const unrecognised = () => new Error(`unrecognised Model EOL date date: ${value}`)
+  const base = value.match(BEDROCK_CARD_GROUPED_BASE)
+  if (!base) return undefined
+  const clauses = []
+  let rest = value.slice(base[0].length)
+  while (rest) {
+    if (!rest.startsWith(' (')) throw unrecognised()
+    let depth = 0
+    let end = -1
+    for (let index = 1; index < rest.length && end < 0; index++) {
+      if (rest[index] === '(') depth++
+      else if (rest[index] === ')' && --depth === 0) end = index
+    }
+    if (end < 0) throw unrecognised()
+    clauses.push(...rest.slice(2, end).split(BEDROCK_CARD_CLAUSE_BREAK))
+    rest = rest.slice(end + 1)
+  }
+  const baseDate = bedrockCardDate(base[0], 'Model EOL date')
+  const regions = new Map()
+  for (const clause of clauses) {
+    const match = clause.match(BEDROCK_CARD_REGIONAL_CLAUSE)
+    if (!match) throw unrecognised()
+    const date = bedrockCardDate(match[1], 'Model EOL date')
+    if (date === baseDate) throw new Error(`Model EOL date ${value} restates the base date for ${match[2]}`)
+    const group = bedrockRegionGroup(match[2])
+    for (const region of group) {
+      if (regions.has(region)) throw new Error(`duplicate Region ${region} in Model EOL date ${value}`)
+      regions.set(region, { date, group: match[2] })
+    }
+  }
+  return { base: baseDate, regions }
+}
 
 // Inline HTML tags are transparent to field text, as they are on the HTML page.
 const bedrockCardText = text => markdownText(text.split(MARKDOWN_INLINE_TAG).join(' '))
@@ -576,12 +635,18 @@ export function parseBedrockModelCardMarkdown(markdown, source) {
     const lifecycleLegacy = Boolean(regionalMatch || lifecycleMatch?.[1] || lifecycleEol)
     const skip = reason => ({ records: [], skipped: [{ source, ids: [...ids], reason }] })
     const regionDates = []
-    for (const cell of tables.flat(2)) {
-      const { visible, lifecycle: mentionsLifecycle } = bedrockLifecycleCell(cell)
-      if (!mentionsLifecycle) continue
-      const match = visible.match(/^(?:Legacy \(EOL: (\d{4}-\d{2}-\d{2})\)|EOL: (\d{4}-\d{2}-\d{2}))$/)
-      if (!match) throw new Error(`unrecognised region EOL: ${visible}`)
-      regionDates.push(assertIsoDate(match[1] ?? match[2], 'region EOL'))
+    const regionRows = []
+    for (const row of tables.flat(1)) {
+      const region = bedrockCardText(row[0] ?? '').match(BEDROCK_CARD_ROW_REGION)?.[1]
+      for (const cell of row) {
+        const { visible, lifecycle: mentionsLifecycle } = bedrockLifecycleCell(cell)
+        if (!mentionsLifecycle) continue
+        const match = visible.match(/^(?:Legacy \(EOL: (\d{4}-\d{2}-\d{2})\)|EOL: (\d{4}-\d{2}-\d{2}))$/)
+        if (!match) throw new Error(`unrecognised region EOL: ${visible}`)
+        const date = assertIsoDate(match[1] ?? match[2], 'region EOL')
+        regionDates.push(date)
+        regionRows.push({ date, region })
+      }
     }
     if (!ids.size) return skip('no model ids')
     const eol = fields.get('Model EOL date')
@@ -599,29 +664,49 @@ export function parseBedrockModelCardMarkdown(markdown, source) {
       if (floorDate) candidates.push(floorDate)
     }
     let exact
+    let grouped
     let legacyField = false
     if (eol !== undefined && !BEDROCK_CARD_NO_EOL.test(eol)) {
       const us = eol.match(/^No sooner than (\d{1,2})\/(\d{1,2})\/((?:19|20)\d{2})$/)
       const legacy = eol.match(/^Legacy: (.+)$/)
+      const regional = eol.match(BEDROCK_CARD_REGIONAL_EOL)
       if (us) candidates.push(assertIsoDate(`${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`, 'Model EOL date'))
       else if (legacy) {
         exact = bedrockCardDate(legacy[1], 'Model EOL date')
         legacyField = true
+      } else if (!regional && (grouped = bedrockGroupedEol(eol))) {
+        exact = grouped.base
       } else {
-        const regional = eol.match(BEDROCK_CARD_REGIONAL_EOL)
         if (regional && bedrockCardRegionSet(regional[2]) !== lifecycleRegions) throw new Error(`Model EOL date ${eol} does not match the Regions in Model lifecycle: ${lifecycle ?? '(absent)'}`)
         exact = bedrockCardDate(regional ? regional[1] : eol, 'Model EOL date')
       }
     }
-    if (exact && floorDate && exact < floorDate) throw new Error(`Model EOL date ${exact} precedes EOL no sooner than ${floorDate}`)
+    const groupDates = [...new Set([...grouped?.regions.values() ?? []].map(entry => entry.date))]
+    for (const date of [exact, ...groupDates]) {
+      if (date && floorDate && date < floorDate) throw new Error(`Model EOL date ${date} precedes EOL no sooner than ${floorDate}`)
+    }
     if (regionDates.length && !exact) throw new Error(`region EOL ${regionDates[0]} without an exact Model EOL date`)
-    const mismatch = regionDates.find(date => date !== exact)
-    if (mismatch) throw new Error(`region EOL ${mismatch} differs from Model EOL date ${exact}`)
+    if (grouped) {
+      for (const { date, region } of regionRows) {
+        if (!region) throw new Error(`region EOL ${date} is in a row without a Region code, and Model EOL date ${eol} dates Regions separately`)
+        const expected = grouped.regions.get(region)?.date ?? exact
+        if (date !== expected) throw new Error(`region EOL ${date} for ${region} differs from Model EOL date ${expected}`)
+      }
+      for (const group of new Set([...grouped.regions.values()].map(entry => entry.group))) {
+        const shown = regionRows.some(({ region }) => grouped.regions.get(region)?.group === group)
+        if (!shown) throw new Error(`Model EOL date ${eol} dates ${group}, but no Region row shows an EOL for it`)
+      }
+    } else {
+      // "EOL: <date> (certain regions)" dates only some Regions, so other Region rows may retire later, never earlier.
+      const laterElsewhere = Boolean(lifecycleEol) && lifecycle.endsWith(' (certain regions)')
+      const mismatch = regionDates.find(date => laterElsewhere ? date < exact : date !== exact)
+      if (mismatch) throw new Error(`region EOL ${mismatch} ${laterElsewhere ? 'precedes' : 'differs from'} Model EOL date ${exact}`)
+    }
     if (lifecycleEol && !exact) throw new Error(`Model lifecycle EOL ${lifecycleEol} without an exact Model EOL date`)
     if (lifecycleEol && lifecycleEol !== exact) throw new Error(`Model lifecycle EOL ${lifecycleEol} differs from Model EOL date ${exact}`)
     if (!exact && !candidates.length) return skip('no day-precision date')
     const payload = exact
-      ? { shutdown: exact, status: regionDates.length || legacyField || lifecycleLegacy ? 'legacy' : 'active' }
+      ? { shutdown: [exact, ...groupDates].sort()[0], status: regionDates.length || legacyField || lifecycleLegacy ? 'legacy' : 'active' }
       : { shutdown: candidates.sort().at(-1), date_precision: 'tentative', status: lifecycleLegacy ? 'legacy' : 'active' }
     return { records: [...ids].map(bedrockId => ({ bedrockId, ...payload, source })), skipped: [] }
   } catch (error) {
@@ -884,7 +969,9 @@ function azureIsoDate(value, label) {
 }
 
 const AZURE_MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?`
-const AZURE_FOOTNOTE_PRECISION_PATTERN = new RegExp([
+const AZURE_DATE_NOUN = String.raw`(?:dates?|days?|schedules?|timelines?|timing|retirements?|deadlines?)`
+const AZURE_DATE_QUALIFIER = String.raw`(?:provisional|preliminary|projected|anticipated|indicative(?!\s+of\b)|unconfirmed|proposed|forecasts?|drafts?|pending|not\s+(?:yet\s+)?(?:final|confirmed|fixed)|best[\s-]+effort)\b`
+const AZURE_UNAMBIGUOUS_PRECISION_PATTERN = new RegExp([
   String.raw`\b(?:no|not)\s+(?:earlier|sooner|later)\s+than\b`,
   String.raw`\bearliest\b`,
   String.raw`\b(?:or|and)\s+(?:later|after|earlier|sooner|before|thereafter)\b`,
@@ -895,19 +982,32 @@ const AZURE_FOOTNOTE_PRECISION_PATTERN = new RegExp([
   String.raw`\buntil\s+further\s+notice\b`,
   String.raw`\bsubject\s+to\s+change\b`,
   String.raw`\b(?:may|might|could|can|will)\s+(?:be\s+)?(?:shift(?:ed)?|slip|change[ds]?|extended|updated|revised|postponed|delayed|moved)\b`,
-  String.raw`\bbegin(?:s|ning)?\b`,
-  String.raw`\bstarting\b`,
-  String.raw`\broll(?:s|ing)?\s+out\b`,
-  String.raw`\bphased\b`,
   String.raw`\btentative`,
   String.raw`\bapproximate`,
   String.raw`\bestimate[ds]?\b`,
   String.raw`\bexpected\s+to\b`,
   String.raw`\b(?:will|to)\s+be\s+(?:announced|determined|confirmed|communicated|decided)\b`,
   String.raw`\btb[acd]\b`,
-  String.raw`\bplanned\b`,
-  String.raw`\btarget(?:s|ed|ing)?\b`,
   String.raw`\bretires?\s+(?:earlier|sooner|later)\b`,
+  String.raw`\bapprox\b`,
+  String.raw`\bon\s+or\s+(?:about|around)\b(?!\s+(?:midnight|noon)\b)`,
+  String.raw`\btarget(?:s|ed|ing)\b`,
+  String.raw`\b${AZURE_DATE_NOUN}\s+(?:\w+\s+){0,2}${AZURE_DATE_QUALIFIER}`,
+  String.raw`\b${AZURE_DATE_QUALIFIER}\s+(?:\w+\s+)?${AZURE_DATE_NOUN}\b`,
+  String.raw`\b${AZURE_DATE_NOUN}\s+(?:\w+\s+)?var(?:y|ies)\b`,
+  String.raw`\b(?:happen|occur|retire|end|shut\s*down|switch(?:es)?\s+off)(?:s|ing)?\s+(?:\w+\s+){0,2}(?:earlier|sooner|around|roughly)\b`,
+  String.raw`\bis\s+likely\s+(?:on|around|by|in)\b`,
+].join('|'), 'i')
+const AZURE_AMBIGUOUS_PRECISION_PATTERN = new RegExp([
+  String.raw`\bbegin(?:s|ning)?\b`,
+  String.raw`\bstarting\b`,
+  String.raw`\broll(?:s|ing)?\s+out\b`,
+  String.raw`\bphased\b`,
+  String.raw`\bplanned\b`,
+  String.raw`\btarget\b`,
+  String.raw`\bbefore\s+the\s+(?:\w+\s+)?date\b`,
+  String.raw`\b(?:within|over)\s+(?:a\s+few|several|\d+)\s+(?:days?|weeks?|months?)\s+(?:of|after|from)\s+the\s+(?:\w+\s+)?date\b`,
+  String.raw`\b(?:gradual(?:ly)?|stagger(?:s|ed|ing)?|in\s+waves|as\s+early\s+as(?!\s+possible\b)|some\s+time|reserves?\s+the\s+right)\b`,
 ].join('|'), 'i')
 const AZURE_FORMAT_CHARACTERS = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 const AZURE_BLOCK_TAG = /<\/?(?:p|div|br|li|ul|ol|tr|td|th|h[1-6]|table|blockquote|section)\b[^>]*>/gi
@@ -926,10 +1026,75 @@ function azureProseVariants(fragment) {
   return [...new Set([azureProseText(fragment, ' '), azureProseText(fragment, '')])]
 }
 
-function azurePrecisionPhrase(variants) {
+const AZURE_TIMING_MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+const AZURE_TIMING_PATTERN = new RegExp([
+  String.raw`\b(?:19|20)\d{2}\b`,
+  String.raw`\bmay\s+\d{1,2}\b`,
+  String.raw`\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?may\b`,
+  String.raw`\b${AZURE_TIMING_MONTH}\b`,
+  String.raw`\bretir`,
+  String.raw`\bdeprecat`,
+  String.raw`\bend[\s-]+of[\s-]+(?:life|support|service|availability)`,
+  String.raw`\be\.?o\.?l\b`,
+  String.raw`\bshut(?:s|ting)?[\s-]*down`,
+  String.raw`\bsunset`,
+  String.raw`\bdiscontinu`,
+  String.raw`\blife[\s-]*cycle`,
+  String.raw`\buntil\b`,
+  String.raw`\bupgrad`,
+  String.raw`\bdate[ds]?\b`,
+  String.raw`\bschedul`,
+  String.raw`\btime(?:s|line|lines|frame|frames)?\b`,
+  String.raw`\bdeadlines?\b`,
+  String.raw`\b(?:day|week|month|quarter|year)s?\b`,
+  String.raw`\b(?:q[1-4]|h[12])\b`,
+  String.raw`\b(?:today|tomorrow|now|soon|upcoming|later|earlier|sooner|effective|expir\w*)\b`,
+  String.raw`\bno\s+longer\b`,
+  String.raw`\bstop(?:s|ped|ping)?\b`,
+  String.raw`\bremov(?:e|es|ed|al|ing)\b`,
+  String.raw`\bwind(?:s|ing)?[\s-]+down\b`,
+  String.raw`\btiming\b`,
+  String.raw`\b(?:offboard|withdr[ae]w|decommission|disabl|deactivat|unavailab|cut[\s-]*(?:off|over)\b)`,
+  String.raw`\b(?:switch|turn)(?:s|es|ed|ing)?[\s-]+off\b`,
+  String.raw`\b(?:windows?|tables?|columns?|entries|entry|values?)\b`,
+].join('|'), 'i')
+const AZURE_ABBREVIATIONS = new Set(['approx', 'ca', 'cf', 'dr', 'est', 'etc', 'fig', 'incl', 'mr', 'mrs', 'ms', 'no', 'nos', 'st', 'vs', 'apr', 'aug', 'dec', 'feb', 'jan', 'jul', 'jun', 'mar', 'nov', 'oct', 'sep', 'sept'])
+
+// Splits only before an uppercase start and never after an abbreviation or initials, so doubtful breaks join sentences.
+function azureSentences(text) {
+  const sentences = []
+  let start = 0
+  for (const match of text.matchAll(/[.!?]+["')\]]*\s+(?=["'(\[]*[A-Z])/g)) {
+    const token = text.slice(start, match.index + 1).match(/\S*$/)[0].replace(/^["'(\[]+/, '').toLowerCase()
+    if (token.endsWith('.') && (AZURE_ABBREVIATIONS.has(token.slice(0, -1)) || /^(?:[a-z]\.)+$/.test(token))) continue
+    sentences.push(text.slice(start, match.index + match[0].length).trim())
+    start = match.index + match[0].length
+  }
+  sentences.push(text.slice(start).trim())
+  return sentences.filter(Boolean)
+}
+
+// A version label such as "gpt-5.4 (2026-03-05)" names a model, not a time.
+const AZURE_VERSION_LABEL = /\b(?!(?:[qh]\d|[fc]y-?\d{2,4})\b)[a-z][\w.-]*\d[\w.-]*\s*\((?:19|20)\d{2}-\d{2}-\d{2}\)/gi
+const azureTimingSentence = sentence => AZURE_TIMING_PATTERN.test(sentence.replace(AZURE_VERSION_LABEL, ' '))
+
+/** Unambiguous wording counts anywhere; ambiguous words count in a timing sentence or next to one; everySentence counts both anywhere. */
+function azurePrecisionPhrase(variants, { everySentence = false } = {}) {
   for (const text of variants) {
-    const match = text.match(AZURE_FOOTNOTE_PRECISION_PATTERN)
-    if (match) return match[0]
+    const found = []
+    const add = (match, offset = 0) => match && found.push({ phrase: match[0], index: offset + match.index })
+    add(text.match(AZURE_UNAMBIGUOUS_PRECISION_PATTERN))
+    if (everySentence) add(text.match(AZURE_AMBIGUOUS_PRECISION_PATTERN))
+    else {
+      const sentences = azureSentences(text)
+      const timing = sentences.map(azureTimingSentence)
+      let offset = 0
+      for (const [index, sentence] of sentences.entries()) {
+        offset = text.indexOf(sentence, offset)
+        if (timing[index - 1] || timing[index] || timing[index + 1]) add(sentence.match(AZURE_AMBIGUOUS_PRECISION_PATTERN), offset)
+      }
+    }
+    if (found.length) return found.sort((left, right) => left.index - right.index)[0].phrase
   }
   return undefined
 }
@@ -1033,7 +1198,7 @@ function azureRetirementDate(cell, label, region, now) {
   const footnote = region().footnotes.get(number)
   if (footnote === undefined) throw new Error(`${prefix} cites footnote ${number}, which the table does not define`)
   if (footnote === null) throw new Error(`${prefix} cites footnote ${number}, which the table defines more than once`)
-  const phrase = azurePrecisionPhrase(footnote.span)
+  const phrase = azurePrecisionPhrase(footnote.own, { everySentence: true }) ?? azurePrecisionPhrase(footnote.span)
   if (phrase) throw new Error(`${where} makes the date approximate ("${phrase}"): ${footnote.span[0]}`)
   proseCheck()
   if (!azureDateScan(footnote.own, where).has(date)) throw new Error(`${where} does not state the retirement date ${date}`)
@@ -1593,22 +1758,39 @@ async function modelsApiCrossCheck(parsed, options, { via, label, unset, credent
   return { parsed }
 }
 
+// The HTML page parsers that pass on their live pages; Bedrock has none.
+const DISTRIBUTOR_PAGE_PARSERS = {
+  'vertex-ai': body => ({ records: parseVertexModelVersionsHtml(body) }),
+  'azure-ai-foundry': (body, options) => parseAzureModelRetirementScheduleHtml(body, { now: options.now ?? new Date() }),
+}
+
 export async function loadDistributorSource(distributor = 'aws-bedrock', options = {}) {
   const config = DISTRIBUTORS[distributor]
   if (!config) throw new Error(`unknown distributor ${distributor}`)
-  let html
-  let fixturePath
-  if (options.fixtures) {
-    fixturePath = findDistributorFixture(options.fixtures, distributor)
-    html = fs.readFileSync(fixturePath, 'utf8')
-    ;(options.notice ?? console.error)(`notice: ${distributor} lifecycle fixture: ${path.relative(process.cwd(), fixturePath)}`)
-  } else {
-    html = await fetchBody(config.sourceFetchUrl ?? config.sourceUrl, distributor, options.fetchImpl, { headers: { ...config.sourceHeaders } })
-  }
   const notice = options.notice ?? console.error
-  let parsed = distributor === 'azure-ai-foundry'
-    ? parseAzureModelRetirementScheduleMarkdown(html, { now: options.now ?? new Date() })
-    : distributor === 'aws-bedrock' ? parseBedrockLifecycleMarkdownRows(html) : { records: parseVertexModelVersionsMarkdown(html) }
+  const readFixture = (file, what) => {
+    notice(`notice: ${distributor} ${what} fixture: ${path.relative(process.cwd(), file)}`)
+    return fs.readFileSync(file, 'utf8')
+  }
+  const fixturePath = options.fixtures ? findDistributorFixture(options.fixtures, distributor) : undefined
+  const markdownUrl = config.sourceFetchUrl ?? config.sourceUrl
+  const markdown = {
+    url: fixturePath ?? markdownUrl,
+    load: async () => fixturePath ? readFixture(fixturePath, 'lifecycle') : fetchBody(markdownUrl, distributor, options.fetchImpl, { headers: { ...config.sourceHeaders } }),
+    parse: body => distributor === 'azure-ai-foundry'
+      ? parseAzureModelRetirementScheduleMarkdown(body, { now: options.now ?? new Date() })
+      : distributor === 'aws-bedrock' ? parseBedrockLifecycleMarkdownRows(body) : { records: parseVertexModelVersionsMarkdown(body) },
+  }
+  const pageParser = DISTRIBUTOR_PAGE_PARSERS[distributor]
+  const pageFixture = options.fixtures && config.pageFixture ? path.join(path.resolve(options.fixtures), config.pageFixture) : undefined
+  const pageUrl = pageParser && (options.fixtures ? pageFixture && fs.existsSync(pageFixture) && pageFixture : config.pageUrl)
+  const page = pageUrl && {
+    url: pageUrl,
+    load: async () => options.fixtures ? readFixture(pageUrl, 'page') : fetchBody(pageUrl, distributor, options.fetchImpl),
+    parse: body => pageParser(body, options),
+  }
+  const representations = await readPageSource({ via: `${distributor} lifecycle`, markdown, html: page, env: options.env ?? process.env, notice })
+  let parsed = representations.result
   if (distributor === 'aws-bedrock') {
     const cards = await loadBedrockCards(config, options)
     parsed = { ...mergeBedrockSources(parsed.records, cards.records), rows: parsed.rows, skipped: cards.skipped }
@@ -1651,5 +1833,6 @@ export async function loadDistributorSource(distributor = 'aws-bedrock', options
     ...config,
     fixturePath,
     ...parsed,
+    conflicts: [...representations.conflicts, ...conflicts],
   }
 }

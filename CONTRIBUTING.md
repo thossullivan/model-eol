@@ -136,10 +136,40 @@ result is labeled `publisher-fallback` only when the publisher has a `shutdown`
 or `announced` date; with neither, it is `ok` with no `via`. An earlier, more
 cautious reading told Azure users their models were gone five months early.
 
+A page source with a parser for both its Markdown copy and its HTML page
+reads both. The Markdown copy wins whenever it parses; the HTML page is used
+only when it doesn't. A fallback, a disagreement between the two, or a broken
+HTML page is a warning in the weekly refresh, so the feeds keep coming from the
+copy that still parses, and a failure in the daily source check, so a person
+fixes the broken copy before the other one breaks too. Notes and other prose
+aren't compared, because the two copies differ in punctuation.
+
 `refresh --check` exits 3 only when the generated files change materially.
 Rows the parser can't confirm show up in the diff but don't count. Otherwise a
 weekly run without API keys would open the same empty PR every Monday, which is
 what the first live run did.
+
+One broken source doesn't freeze the others. The weekly refresh runs with
+`--allow-partial`: a source that fails is held back, every entry it supplies
+keeps its committed value, and the healthy sources still reach the feed PR.
+The run still fails and reports every held-back source and its error in the
+PR, the receipt, and the failure issue, so a held-back source is never silent.
+Before this, an Azure page change in November 2026 blocked every feed update
+for 11 days. A held-back source is never replaced with a guess, and a run in
+which every source fails writes nothing. As a result, a feed's `generated`
+time is when that file last changed, not when every source in it was last
+read; [docs/FEEDS.md](docs/FEEDS.md) has the details.
+
+The Pages site follows partial refreshes too, so it doesn't fall behind npm
+during an outage. A failed refresh run counts for publication only when it
+uploaded a `feed-refresh-outcome` artifact from its latest attempt. The
+workflow writes it only after every other step of that attempt passed, so
+held-back sources are the only reason the attempt failed. Artifacts outlive a
+re-run, so a marker from an earlier attempt never counts. Its receipt then has to match `main` exactly as a successful run's
+would. A run like that which changed nothing is stepped over, and every other
+failed, cancelled, or unfinished run still stops publication. The site's
+`health.json` lists the held-back sources, because `last_checked` is when the
+published run checked its sources, and it didn't read those.
 
 model-eol reports when a model stops answering and runs your eval command, but
 it doesn't evaluate models itself. The reasons are in

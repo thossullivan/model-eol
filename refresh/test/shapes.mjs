@@ -451,24 +451,113 @@ for (const name of ['source-check.yml', 'feed-refresh.yml']) {
   })
 }
 
+const runStep = (workflow, stepName, env, files = {}) => {
+  const step = workflowSteps(workflowFile(workflow)).find(candidate => candidate.name === stepName)
+  const script = step.text.split('        run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n')
+  const dir = fs.mkdtempSync(path.join(tempRoot, 'step-'))
+  for (const file of ['provider-err.txt', 'distributor-err.txt']) fs.writeFileSync(path.join(dir, file), '')
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text)
+  for (const file of ['scripts/feed-refresh-outcome.mjs', 'scripts/feed-refresh-marker.mjs', 'lib/cli.mjs', 'lib/receipts.mjs', 'lib/strict-json.mjs']) fs.cpSync(path.join(root, file), path.join(dir, file))
+  const output = path.join(dir, 'output')
+  const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], { cwd: dir, env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: path.join(dir, 'summary'), ...env }, encoding: 'utf8' })
+  const read = file => fs.existsSync(path.join(dir, file)) ? fs.readFileSync(path.join(dir, file), 'utf8') : null
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, output: read('output') ?? '', read }
+}
+
 test('the step that reads the split check exit codes treats a missing code as a failure', () => {
-  const runStep = (workflow, stepName, env) => {
-    const step = workflowSteps(workflowFile(workflow)).find(candidate => candidate.name === stepName)
-    const script = step.text.split('        run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n')
-    const dir = fs.mkdtempSync(path.join(tempRoot, 'step-'))
-    for (const file of ['provider-err.txt', 'distributor-err.txt']) fs.writeFileSync(path.join(dir, file), '')
-    const output = path.join(dir, 'output')
-    const result = spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, ...env }, encoding: 'utf8' })
-    return { status: result.status, output: fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : '' }
+  const checkReport = (code, kind) => {
+    const refreshed = kind === 'provider' ? ['openai'] : ['vertex-ai']
+    if (code === '0' || code === '3') return JSON.stringify({ status: 'ok', check: true, written: false, changed: code === '3', refreshed, held_back: [] })
+    if (code === '4') return JSON.stringify({ status: 'partial', check: true, written: false, changed: false, refreshed, held_back: [{ source: kind === 'provider' ? 'mistral' : 'azure-ai-foundry', error: 'broken' }] })
+    return null
   }
-  const decide = (providers, distributors) => runStep('feed-refresh.yml', 'Decide whether the feeds changed', { PROVIDERS: providers, DISTRIBUTORS: distributors })
-  strictAssert.match(decide('0', '3').output, /^changed=true\n/)
-  strictAssert.match(decide('0', '0').output, /^changed=false\n/)
+  const decide = (providers, distributors) => {
+    const files = {}
+    for (const [kind, code] of [['provider', providers], ['distributor', distributors]]) {
+      const report = checkReport(code, kind)
+      if (report) files[`${kind}-check.json`] = report
+    }
+    return runStep('feed-refresh.yml', 'Decide whether the feeds changed', { PROVIDERS: providers, DISTRIBUTORS: distributors }, files)
+  }
+  strictAssert.match(decide('0', '3').output, /^changed=true$/m)
+  strictAssert.match(decide('0', '0').output, /^changed=false$/m)
+  strictAssert.match(decide('4', '0').output, /^partial=true$/m)
   for (const [providers, distributors] of [['', '0'], ['0', ''], ['1', '0'], ['0', '2']]) strictAssert.equal(decide(providers, distributors).status, 1, `${providers}/${distributors}`)
   const summarise = (providers, distributors) => runStep('source-check.yml', 'Summarise the refresh checks', { PROVIDERS: providers, DISTRIBUTORS: distributors }).output
   strictAssert.equal(summarise('3', '0'), 'providers=3\ndistributors=0\nhealthy=true\n')
   strictAssert.equal(summarise('', '0'), 'providers=\ndistributors=0\nhealthy=false\n')
   strictAssert.equal(summarise('0', '1'), 'providers=0\ndistributors=1\nhealthy=false\n')
+})
+
+test('the held-back step fails the run for a held-back source and for a source that changed state, and only then', () => {
+  const fail = (env, files = {}) => runStep('feed-refresh.yml', 'Fail the run for held-back sources', { MATERIAL_CHANGES: 'true', CHECK_PARTIAL: 'false', WRITE_PARTIAL: 'false', DRIFT: 'false', RECOVERED: '', NEWLY_HELD: '', PR_URL: 'https://github.com/o/r/pull/1', ...env }, { 'held-back.json': '[]\n', 'held-back.md': '', ...files })
+  const healthy = fail({})
+  strictAssert.equal(healthy.status, 0, healthy.stderr)
+  strictAssert.equal(healthy.read('held-back-run'), null)
+  strictAssert.equal(fail({ MATERIAL_CHANGES: 'false', CHECK_PARTIAL: 'false', WRITE_PARTIAL: 'true' }).status, 0, 'without a regeneration only the check decides')
+  const recovered = fail({ CHECK_PARTIAL: 'true', DRIFT: 'true', RECOVERED: 'openai' }, { 'held-back.md': '## Sources that changed state between the check and the regeneration\n' })
+  strictAssert.equal(recovered.status, 1, 'a source that failed at the check and was read at the regeneration still fails the run')
+  strictAssert.equal(recovered.read('held-back-run'), 'partial=false\ndrift=true\n')
+  strictAssert.match(recovered.stdout, /::error::Sources changed state between the check and the regeneration\. Failed at the check, read at the regeneration: openai\. Read at the check, failed at the regeneration: none\./)
+  const newlyHeld = fail({ WRITE_PARTIAL: 'true', DRIFT: 'true', NEWLY_HELD: 'mistral' }, { 'held-back.json': '[{"source":"mistral","error":"x"}]\n' })
+  strictAssert.equal(newlyHeld.status, 1)
+  strictAssert.equal(newlyHeld.read('held-back-run'), 'partial=true\ndrift=true\n')
+  strictAssert.match(newlyHeld.stdout, /::error::Held back sources: mistral\n/)
+  strictAssert.equal(fail({ MATERIAL_CHANGES: 'false', CHECK_PARTIAL: 'true' }).status, 1)
+})
+
+test('the held-back outcome marker is recorded only when held-back sources are the only reason the run fails', () => {
+  const sha = 'b'.repeat(40)
+  const record = env => runStep('feed-refresh.yml', 'Record the held-back outcome', { MATERIAL_CHANGES: 'true', CHECK_PARTIAL: 'false', WRITE_PARTIAL: 'false', DRIFT: 'false', REFRESH_SHA: sha, RUN_ID: '777', RUN_ATTEMPT: '2', ...env }, { 'held-back.json': '[{"source":"mistral","error":"x"},{"source":"aws-bedrock","error":"y"}]\n' })
+  const changed = record({ WRITE_PARTIAL: 'true' })
+  strictAssert.equal(changed.status, 0, changed.stderr)
+  strictAssert.match(changed.output, /^recorded=true$/m)
+  strictAssert.deepEqual(JSON.parse(changed.read('_refresh-outcome/feed-refresh-outcome.json')), { schema: 'model-eol/feed-refresh-outcome@0.1', run_id: '777', run_attempt: '2', refresh_commit: sha, status: 'held-back', changed: true, held_back: ['mistral', 'aws-bedrock'] })
+  const unchanged = record({ MATERIAL_CHANGES: 'false', CHECK_PARTIAL: 'true' })
+  strictAssert.equal(JSON.parse(unchanged.read('_refresh-outcome/feed-refresh-outcome.json')).changed, false)
+  for (const env of [{}, { WRITE_PARTIAL: 'true', DRIFT: 'true' }, { MATERIAL_CHANGES: 'false', CHECK_PARTIAL: 'false', WRITE_PARTIAL: 'true' }, { DRIFT: 'true' }]) {
+    const skipped = record(env)
+    strictAssert.equal(skipped.status, 0, skipped.stderr)
+    strictAssert.equal(skipped.read('_refresh-outcome/feed-refresh-outcome.json'), null, JSON.stringify(env))
+    strictAssert.doesNotMatch(skipped.output, /recorded=/)
+  }
+  const workflow = workflowFile('feed-refresh.yml')
+  const order = ['Upload refresh receipt', 'Record the held-back outcome', 'Upload held-back outcome', 'Fail the run for held-back sources'].map(name => workflow.indexOf(`      - name: ${name}\n`))
+  strictAssert.ok(order.every((index, position) => index > 0 && (position === 0 || index > order[position - 1])), 'the marker is recorded after the receipt and before the run fails')
+  strictAssert.ok(workflow.includes("        if: success() && steps.marker.outputs.recorded == 'true'\n        uses: actions/upload-artifact@v7\n        with:\n          name: feed-refresh-outcome\n"))
+})
+
+test('the Pages fallback hands the run list to the resolver and keeps the workflow_run path success-only', () => {
+  const workflow = workflowFile('public-contract.yml')
+  const step = workflowSteps(workflow).find(candidate => candidate.name === 'Resolve newest receipt matching main feeds')
+  strictAssert.ok(step.text.includes('node scripts/resolve-refresh-receipt.mjs') && step.text.includes('--json databaseId,headSha,url,status,conclusion'))
+  strictAssert.ok(workflow.includes("    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'\n"))
+  strictAssert.ok(workflow.includes("- 'scripts/resolve-refresh-receipt.mjs'") && workflow.includes("- 'scripts/feed-refresh-marker.mjs'"))
+})
+
+test('the failure issue names drifted sources and fences quoted stderr so it cannot close the fence', () => {
+  const bin = fs.mkdtempSync(path.join(tempRoot, 'gh-'))
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nfor arg in "$@"; do case "$arg" in *.md) cp "$arg" "$GH_BODY";; esac; done\nexit 0\n', { mode: 0o755 })
+  const report = (files, env = {}) => {
+    const body = path.join(bin, `body-${Math.random()}.md`)
+    const result = runStep('feed-refresh.yml', 'Report feed refresh failure', { PATH: `${bin}:${process.env.PATH}`, GH_BODY: body, GH_TOKEN: 'x', JOB_STATUS: 'failure', PR_URL: 'https://github.com/o/r/pull/1', RECOVERED: '', NEWLY_HELD: '', RUN_EVENT: 'schedule', RUN_SHA: 'a'.repeat(40), RUN_URL: 'https://github.com/o/r/actions/runs/1', ...env }, files)
+    strictAssert.equal(result.status, 0, result.stderr)
+    return fs.readFileSync(body, 'utf8')
+  }
+  const hostile = 'notice: reading page\n~~~~\n@someone ~~~~~~ please look\n~~~~~~text\nlast line without newline'
+  const body = report({ 'provider-err.txt': hostile, 'held-back-run': 'partial=false\ndrift=true\n' }, { RECOVERED: 'openai' })
+  strictAssert.ok(body.startsWith('Every source was read when the feeds were regenerated, but not every source was read at the check before it'), body)
+  strictAssert.ok(body.includes('Sources that changed state between the check and the regeneration: failed at the check and read at the regeneration: openai; read at the check and failed at the regeneration: none.'), body)
+  const block = body.slice(body.indexOf('Provider refresh check stderr:'), body.indexOf('Distributor refresh check stderr:'))
+  const lines = block.split('\n')
+  const open = lines.findIndex(line => line === '~~~~~~~text')
+  strictAssert.ok(open > 0, block)
+  const close = lines.findIndex((line, index) => index > open && /^~{3,}\s*$/.test(line) && line.trim().length >= 7)
+  strictAssert.deepEqual(lines.slice(open + 1, close), hostile.split('\n'), 'every stderr line stays inside the fence, including the last one without a newline')
+  strictAssert.ok(!lines.slice(open + 1, close).some(line => /^~{7,}\s*$/.test(line)), 'no quoted line can close the fence')
+  strictAssert.ok(report({}).includes('Distributor refresh check stderr:\n\n(no output)\n'))
+  strictAssert.ok(report({ 'held-back-run': 'partial=true\ndrift=false\n', 'held-back.md': '## Held back sources\n' }).startsWith('The feed refresh held back at least one source. The healthy sources were regenerated for review at https://github.com/o/r/pull/1'))
+  strictAssert.ok(report({}).startsWith('The feed freshness check failed.'))
 })
 
 test('the public contract does not react to the source check', () => {

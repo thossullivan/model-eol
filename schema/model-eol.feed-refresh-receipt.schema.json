@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thossullivan.github.io/model-eol/schema/0.1/model-eol.feed-refresh-receipt.schema.json",
   "title": "model-eol feed-refresh receipt",
-  "description": "Feed-refresh receipt `model-eol/feed-refresh-receipt@0.1` written by every successful feed-refresh run. It binds the refresh run URL (refresh_run), the commit the run checked (refresh_commit), and the check time (checked_at) to the SHA-256 of every feeds/*.json file the run produced. A clean receipt means the live sources matched those feeds; a pending receipt means the run opened or updated pending_pr with material changes. The public contract is published only when a receipt's digests match the exact feeds being published. Compatibility: additive changes keep this version; any change that makes an existing receipt invalid or changes what a digest covers is a new version, and validators reject unknown versions. Enforced in code, not by this schema: feeds must be sorted by path (String.prototype.localeCompare), and no two feeds may share a path. URLs: the writer always emits the WHATWG-normalized URL, and the code validator accepts any https URL that WHATWG URL parsing accepts without credentials. This schema's URL pattern is stricter than the code in some ways (it refuses an uppercase HTTPS scheme, empty userinfo such as https://@host, https:host without slashes, and surrounding whitespace) and looser than the normalized form in others (it allows an uppercase host or an explicit :443 port). Calendar validity of checked_at relies on `format: date-time`, which many Draft-07 validators treat as an annotation unless format validation is enabled; model-eol's validator enforces it.",
+  "description": "Feed-refresh receipt `model-eol/feed-refresh-receipt@0.1` written by every successful feed-refresh run. It binds the refresh run URL (refresh_run), the commit the run checked (refresh_commit), and the check time (checked_at) to the SHA-256 of every feeds/*.json file the run produced. A clean receipt means the live sources matched those feeds; a pending receipt means the run opened or updated pending_pr with material changes. A pending receipt may also carry held_back, the sources that failed during the run: every entry they supply kept its committed value, and the other sources were refreshed. A clean receipt never carries held_back, because a run that held back a source and changed nothing writes no receipt. The public contract is published only when a receipt's digests match the exact feeds being published. Compatibility: additive changes keep this version; any change that makes an existing receipt invalid or changes what a digest covers is a new version, and validators reject unknown versions. Enforced in code, not by this schema: feeds must be sorted by path (String.prototype.localeCompare), no two feeds may share a path, and no two held_back entries may name the same source. URLs: the writer always emits the WHATWG-normalized URL, and the code validator accepts any https URL that WHATWG URL parsing accepts without credentials. This schema's URL pattern is stricter than the code in some ways (it refuses an uppercase HTTPS scheme, empty userinfo such as https://@host, https:host without slashes, and surrounding whitespace) and looser than the normalized form in others (it allows an uppercase host or an explicit :443 port). Calendar validity of checked_at relies on `format: date-time`, which many Draft-07 validators treat as an annotation unless format validation is enabled; model-eol's validator enforces it.",
   "type": "object",
   "required": ["schema", "state", "changed", "pending", "checked_at", "refresh_run", "refresh_commit", "feeds"],
   "properties": {
@@ -23,7 +23,12 @@
       "uniqueItems": true,
       "items": { "$ref": "#/definitions/feed" }
     },
-    "pending_pr": { "$ref": "#/definitions/httpsUrl" }
+    "pending_pr": { "$ref": "#/definitions/httpsUrl" },
+    "held_back": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/heldBackSource" }
+    }
   },
   "additionalProperties": false,
   "oneOf": [
@@ -32,7 +37,8 @@
         "state": { "const": "clean" },
         "changed": { "const": false },
         "pending": { "const": false },
-        "pending_pr": false
+        "pending_pr": false,
+        "held_back": false
       }
     },
     {
@@ -45,6 +51,15 @@
     }
   ],
   "definitions": {
+    "heldBackSource": {
+      "type": "object",
+      "required": ["source", "error"],
+      "properties": {
+        "source": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "error": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
     "httpsUrl": {
       "type": "string",
       "format": "uri",
