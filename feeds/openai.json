@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "openai",
-  "generated": "2026-11-17T21:02:20.239Z",
+  "generated": "2026-12-01T14:30:16.337Z",
   "source": "https://developers.openai.com/api/docs/deprecations",
   "note": "Community-maintained seed dataset, compiled 2026-07-25 from the provider's deprecations page. Verify against the source before acting; this file demonstrates the format.",
   "models": [
@@ -272,7 +272,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2026-10-15",
+          "shutdown": "2027-01-20",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -433,7 +433,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2026-10-23",
+          "shutdown": "2026-10-28",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -626,7 +626,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2026-10-15",
+          "shutdown": "2027-01-20",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -737,7 +737,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2026-09-21",
+          "shutdown": "2027-04-06",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -1348,7 +1348,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2026-10-15",
+          "shutdown": "2027-02-26",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -1576,7 +1576,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2026-12-15",
+          "shutdown": "2027-06-15",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -1773,7 +1773,15 @@
       "id": "chat-latest"
     },
     {
-      "id": "gpt-realtime-translate"
+      "id": "gpt-realtime-translate",
+      "distributions": [
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2027-11-09",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
+        }
+      ]
     },
     {
       "id": "gpt-realtime-2",
@@ -1787,14 +1795,22 @@
       ]
     },
     {
-      "id": "gpt-realtime-whisper"
+      "id": "gpt-realtime-whisper",
+      "distributions": [
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2027-11-09",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
+        }
+      ]
     },
     {
       "id": "gpt-realtime-2.1",
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2027-06-25",
+          "shutdown": "2027-07-31",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -1805,17 +1821,33 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2027-06-25",
+          "shutdown": "2027-07-31",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
       ]
     },
     {
-      "id": "gpt-transcribe"
+      "id": "gpt-transcribe",
+      "distributions": [
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2028-02-01",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
+        }
+      ]
     },
     {
-      "id": "gpt-live-transcribe"
+      "id": "gpt-live-transcribe",
+      "distributions": [
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2028-02-01",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
+        }
+      ]
     },
     {
       "id": "gpt-6-astra",
@@ -1826,6 +1858,12 @@
           "date_precision": "tentative",
           "status": "active",
           "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-astra.html"
+        },
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2028-01-11",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
       ]
     },
@@ -1849,10 +1887,26 @@
       "id": "gpt-image-2.5-sunburst-2026-09-08"
     },
     {
-      "id": "gpt-live-1"
+      "id": "gpt-live-1",
+      "distributions": [
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2027-09-10",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
+        }
+      ]
     },
     {
-      "id": "gpt-6.1-sol"
+      "id": "gpt-6.1-sol",
+      "distributions": [
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2028-03-11",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
+        }
+      ]
     },
     {
       "id": "gpt-6-luna",
@@ -1863,6 +1917,12 @@
           "date_precision": "tentative",
           "status": "active",
           "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html"
+        },
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2028-03-11",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
       ]
     },
@@ -1875,6 +1935,12 @@
           "date_precision": "tentative",
           "status": "active",
           "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-sol.html"
+        },
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2028-03-11",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
       ]
     },
@@ -1884,7 +1950,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2026-12-16",
+          "shutdown": "2027-06-16",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -1912,6 +1978,12 @@
           "date_precision": "tentative",
           "status": "active",
           "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-terra.html"
+        },
+        {
+          "via": "azure-ai-foundry",
+          "shutdown": "2027-10-26",
+          "status": "active",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
       ]
     },
@@ -1922,7 +1994,16 @@
       "id": "gpt-image-2.6-sunburst"
     },
     {
-      "id": "gpt-6.2-astra"
+      "id": "gpt-6.2-astra",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2027-11-17",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html"
+        }
+      ]
     },
     {
       "id": "gpt-6.2-sol"

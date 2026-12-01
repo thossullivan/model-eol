@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "google",
-  "generated": "2026-11-17T21:02:23.225Z",
+  "generated": "2026-12-01T14:30:16.337Z",
   "source": "https://aistudio.google.com/docs/deprecations",
   "models": [
     {
@@ -10,7 +10,7 @@
       "distributions": [
         {
           "via": "vertex-ai",
-          "shutdown": "2026-11-19",
+          "shutdown": "2027-01-28",
           "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
         }
       ]
@@ -835,6 +835,20 @@
     },
     {
       "id": "gemini-decision-1",
+      "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-4-neon",
+      "source": "https://aistudio.google.com/docs/deprecations",
+      "distributions": [
+        {
+          "via": "vertex-ai",
+          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+        }
+      ]
+    },
+    {
+      "id": "genie-4",
       "source": "https://aistudio.google.com/docs/deprecations"
     }
   ]
