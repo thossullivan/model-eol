@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "cohere",
-  "generated": "2026-11-17T21:02:23.225Z",
+  "generated": "2026-12-01T14:30:16.338Z",
   "source": "https://docs.cohere.com/docs/deprecations",
   "models": [
     {
@@ -246,7 +246,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2027-09-13",
+          "shutdown": "2027-09-14",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -257,7 +257,7 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2027-09-13",
+          "shutdown": "2027-09-14",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
