@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "cohere",
-  "generated": "2026-12-01T14:30:16.338Z",
+  "generated": "2026-12-07T17:17:49.994Z",
   "source": "https://docs.cohere.com/docs/deprecations",
   "models": [
     {
@@ -280,6 +280,12 @@
     },
     {
       "id": "tiny-aya-water"
+    },
+    {
+      "id": "cohere-transcribe-2.0"
+    },
+    {
+      "id": "cohere-transcribe-2.0-nano"
     }
   ]
 }
