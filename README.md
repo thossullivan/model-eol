@@ -74,7 +74,7 @@ git clone https://github.com/thossullivan/model-eol && cd model-eol
 node check.mjs path/to/your/repo --days 90
 ```
 
-Feed coverage: <!-- feeds-status -->Amazon (4 entries), Anthropic (38 entries), Cohere (51 entries), Google (110 entries), Mistral (49 entries) and OpenAI (211 entries), generated from the providers' live deprecation pages plus the AWS Bedrock, Google Vertex AI, and Azure Foundry lifecycle pages, feed data generated 2026-12-07<!-- /feeds-status -->.
+Feed coverage: <!-- feeds-status -->Amazon (4 entries), Anthropic (38 entries), Cohere (51 entries), Google (113 entries), Mistral (49 entries) and OpenAI (216 entries), generated from the providers' live deprecation pages plus the AWS Bedrock, Google Vertex AI, and Azure Foundry lifecycle pages, feed data generated 2026-12-10<!-- /feeds-status -->.
 
 ## Commands
 

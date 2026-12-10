@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "openai",
-  "generated": "2026-12-01T14:30:16.337Z",
+  "generated": "2026-12-10T16:07:06.104Z",
   "source": "https://developers.openai.com/api/docs/deprecations",
   "note": "Community-maintained seed dataset, compiled 2026-07-25 from the provider's deprecations page. Verify against the source before acting; this file demonstrates the format.",
   "models": [
@@ -117,7 +117,7 @@
       ],
       "announced": "2026-06-11",
       "shutdown": "2026-12-11",
-      "replacement": "gpt-6.1-sol"
+      "replacement": "gpt-6.2-sol"
     },
     {
       "id": "o3-2025-04-16",
@@ -135,7 +135,7 @@
       ],
       "announced": "2026-06-11",
       "shutdown": "2026-12-11",
-      "replacement": "gpt-6.1-sol"
+      "replacement": "gpt-6.2-sol"
     },
     {
       "id": "o3-pro-2025-06-10",
@@ -153,7 +153,7 @@
       ],
       "announced": "2026-06-11",
       "shutdown": "2026-12-11",
-      "replacement": "gpt-6.1-sol",
+      "replacement": "gpt-6.2-sol",
       "replacement_note": "(reasoning.mode: pro) in the Responses API"
     },
     {
@@ -324,7 +324,7 @@
       ],
       "announced": "2026-06-11",
       "shutdown": "2026-12-11",
-      "replacement": "gpt-6.1-sol",
+      "replacement": "gpt-6.2-sol",
       "replacement_note": "(reasoning.mode: pro) in the Responses API"
     },
     {
@@ -782,22 +782,14 @@
       "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2025-11-14",
       "shutdown": "2026-05-12",
-      "replacement_options": [
-        "gpt-image-2",
-        "gpt-image-1",
-        "gpt-image-1-mini"
-      ]
+      "replacement_note": "Image generation guide"
     },
     {
       "id": "dall-e-3",
       "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2025-11-14",
       "shutdown": "2026-05-12",
-      "replacement_options": [
-        "gpt-image-2",
-        "gpt-image-1",
-        "gpt-image-1-mini"
-      ]
+      "replacement_note": "Image generation guide"
     },
     {
       "id": "gpt-4-0314",
@@ -1436,7 +1428,7 @@
       "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2026-06-11",
       "shutdown": "2026-12-11",
-      "replacement": "gpt-6.1-sol"
+      "replacement": "gpt-6.2-sol"
     },
     {
       "id": "gpt-5-mini",
@@ -1487,7 +1479,7 @@
       "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2026-06-11",
       "shutdown": "2026-12-11",
-      "replacement": "gpt-6.1-sol",
+      "replacement": "gpt-6.2-sol",
       "replacement_note": "(reasoning.mode: pro) in the Responses API"
     },
     {
@@ -1509,14 +1501,14 @@
       "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2026-10-01",
       "shutdown": "2027-04-01",
-      "replacement": "gpt-6-sol"
+      "replacement": "gpt-6.2-sol"
     },
     {
       "id": "gpt-5.1",
       "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2026-10-01",
       "shutdown": "2027-04-01",
-      "replacement": "gpt-6-sol"
+      "replacement": "gpt-6.2-sol"
     },
     {
       "id": "gpt-5.2-2025-12-11",
@@ -1614,7 +1606,7 @@
       "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2026-10-01",
       "shutdown": "2027-04-01",
-      "replacement": "gpt-6-sol"
+      "replacement": "gpt-6.2-sol"
     },
     {
       "id": "gpt-realtime-1.5",
@@ -1792,7 +1784,11 @@
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
-      ]
+      ],
+      "announced": "2026-12-01",
+      "shutdown": "2027-06-01",
+      "source": "https://developers.openai.com/api/docs/deprecations",
+      "replacement": "gpt-realtime-2.1"
     },
     {
       "id": "gpt-realtime-whisper",
@@ -1895,7 +1891,11 @@
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
-      ]
+      ],
+      "announced": "2026-12-01",
+      "shutdown": "2027-06-01",
+      "source": "https://developers.openai.com/api/docs/deprecations",
+      "replacement": "gpt-live-1.1"
     },
     {
       "id": "gpt-6.1-sol",
@@ -2007,6 +2007,21 @@
     },
     {
       "id": "gpt-6.2-sol"
+    },
+    {
+      "id": "gpt-6.2-astra-healthcare"
+    },
+    {
+      "id": "gpt-6-astra-healthcare"
+    },
+    {
+      "id": "gpt-6.1-sol-healthcare"
+    },
+    {
+      "id": "gpt-6.2-sol-healthcare"
+    },
+    {
+      "id": "gpt-live-1.1"
     }
   ]
 }
