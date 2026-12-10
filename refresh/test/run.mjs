@@ -1536,6 +1536,11 @@ reviewTest('Free-text lifecycle: Bedrock treats a bare Not Applicable floor as n
     strictAssert.equal(parseReviewCard(reviewIdTable + cardField('EOL no sooner than', floor)).skipped[0]?.reason, 'no day-precision date')
   }
 })
+reviewTest('Free-text lifecycle: Bedrock treats a notice-only EOL floor as no floor (Amazon Ergo 1.0 card)', () => {
+  for (const floor of ['at least 45-day EOL notice will be provided', 'at least 45 day EOL notice will be provided', 'at least 45 days EOL notice will be provided', 'at least 6-month EOL notice will be provided', 'at least 1-month EOL notice will be provided', 'At least 45-day EOL Notice will be provided.']) {
+    strictAssert.equal(parseReviewCard(reviewIdTable + cardField('EOL no sooner than', floor)).skipped[0]?.reason, 'no day-precision date', floor)
+  }
+})
 reviewTest('Free-text lifecycle: Bedrock accepts a Legacy period without "at least" (Claude 5.5 cards)', () => {
   const expected = parseReviewCard(reviewCard + cardField('Legacy period', 'at least 6 months'))
   for (const period of ['6 months', '1 month', '45 days']) {
@@ -1547,7 +1552,7 @@ for (const period of ['TBD', 'six months', '6 weeks', 'at least', 'up to 6 month
     strictAssert.throws(() => parseReviewCard(reviewCard + cardField('Legacy period', period)), /unrecognised Legacy period/)
   })
 }
-for (const floor of ['TBD', 'Currently Not Applicable', 'Not Applicabled', 'NA']) {
+for (const floor of ['TBD', 'Currently Not Applicable', 'Not Applicabled', 'NA', 'at least 0-day EOL notice will be provided', 'at least 45-week EOL notice will be provided', 'at least 45-day notice', '45-day EOL notice will be provided', 'at least 45 days']) {
   reviewTest(`Free-text lifecycle: Bedrock still rejects an unrecognised floor: ${floor}`, () => {
     strictAssert.throws(() => parseReviewCard(reviewIdTable + cardField('EOL no sooner than', floor)), /unrecognised EOL no sooner than date/)
   })
@@ -1927,6 +1932,17 @@ for (const [label, args, pattern] of [
 reviewTest('Regional EOL: a lifecycle cell outside a Region row fails closed when the card dates Regions separately', () => {
   const card = groupCard('April 8, 2027 (April 27, 2027 in AWS GovCloud (US))') + cellTable('EOL: 2027-04-08')
   strictAssert.throws(() => parseBedrockModelCardMarkdown(card, groupSource), /region EOL 2027-04-08 is in a row without a Region code/)
+})
+reviewTest('Regional EOL: a card with no EOL cells in its Region table accepts a grouped date when the Region table lists the group (Llama 3 cards)', () => {
+  const noEolRegions = { 'us-east-1': undefined, 'us-gov-west-1': undefined }
+  strictAssert.deepEqual(
+    parseGroupCard('March 30, 2027 (May 9, 2027 in AWS GovCloud (US-West))', noEolRegions, 'Legacy').records,
+    [{ bedrockId: 'anthropic.example-v1:0', shutdown: '2027-03-30', status: 'legacy', source: groupSource }]
+  )
+  strictAssert.throws(
+    () => parseGroupCard('March 30, 2027 (May 9, 2027 in AWS GovCloud (US-West))', { 'us-east-1': undefined }, 'Legacy'),
+    /dates AWS GovCloud \(US-West\), but no Region row lists it/
+  )
 })
 
 const haikuSource = new URL('model-card-anthropic-claude-3-haiku.html', BEDROCK_MODEL_CARDS_URL).href
@@ -5483,6 +5499,16 @@ reviewTest('PR 126 late review: an unclosed heading inside a table does not swal
 })
 reviewTest('PR 126 late review: OpenAI skips a hyphenated product name such as Fine-tuning API', () => {
   strictAssert.deepEqual(parseOpenAIDeprecations(shapesOpenAIPage('Fine-tuning API') + openAIValidTable).map(record => record.id), ['gpt-4.1-2025-04-14'])
+})
+reviewTest('OpenAI skips the live Agent Builder and Evals workflow product rows while still refusing look-alikes', () => {
+  for (const cell of ['Agent Builder', 'Evals API and dashboard, Datasets, prompt optimizer, and graders for eval workflows']) {
+    strictAssert.deepEqual(parseOpenAIDeprecations(shapesOpenAIPage(cell) + openAIValidTable).map(record => record.id), ['gpt-4.1-2025-04-14'], cell)
+    const md = `## 2026-10-15: Deprecations\n\n| Shutdown date | Affected model or feature | Listed replacement | Notice date |\n| --- | --- | --- | --- |\n| Nov 30, 2026 | ${cell} | [Guide](https://developers.openai.com/api/docs/guides/evals) | Jun 3, 2026 |\n| Jan 14, 2027 | \`gpt-4.1-2025-04-14\` | \`gpt-6-luna\` | Jun 3, 2026 |\n`
+    strictAssert.deepEqual(parseOpenAIDeprecationsMarkdown(md).map(record => record.id), ['gpt-4.1-2025-04-14'], `md: ${cell}`)
+  }
+  for (const cell of ['Agent Builder (gpt-4o)', 'Evals API and gpt-4o', '<code>gpt-4o-2024-05-13</code> <code>Agent Builder</code>', 'Prompt Optimizer']) {
+    strictAssert.throws(() => parseOpenAIDeprecations(shapesOpenAIPage(cell) + openAIValidTable), /openai deprecations table refused row: (?:invalid-model-id|model ids beside endpoint-or-product tokens): /, cell)
+  }
 })
 reviewTest('PR 126 review: Vertex keeps the available row when the archive repeats it with the same date', () => {
   for (const [first, second] of [['available', 'archive'], ['archive', 'available']]) {

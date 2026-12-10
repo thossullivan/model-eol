@@ -555,9 +555,13 @@ reads the page's pipe tables directly, following the
 [Markdown pipe table](#markdown-pipe-tables) rules, so a misaligned row stops
 the run with its line number.
 
-- The lifecycle table's header is exactly Model, API name, Status, Context,
-  Summary, Deprecation, Retirement, Replacement. The overview table's header is
-  exactly the first five of those. Any other table whose labels mention
+- The lifecycle table's header is either the 6-column table Model, Version,
+  API, Deprecation, Retirement, Alternative (under a heading that mentions
+  deprecation or retirement, using the same inline-code ID and alias rules as
+  the HTML parser, with optional commas between code spans) or the legacy
+  8-column table Model, API name, Status, Context, Summary, Deprecation,
+  Retirement, Replacement. The overview table's header is exactly the first
+  five of the 8-column header. Any other table whose labels mention
   deprecation, retirement, replacement, or alternative, or that has two or more
   of the labels Model, Version, API, API name, or Status, stops the run.
 - A lifecycle row's Status is Deprecated or Retired. Any other status stops the
@@ -726,11 +730,14 @@ Card parsing:
   name, a Region in two clauses, or a clause that repeats the base date stops
   the run. Every Region-table cell that shows an EOL must be in a row that
   starts with a Region code and must equal its group's date, or the base date
-  for a Region in no group. Each named group needs at least one such row. The
+  for a Region in no group. When the Region table shows EOL cells, each named
+  group needs at least one such row; when the Region table shows no EOL cells
+  at all, each named group needs at least one listed Region row. The
   feed records the earliest of all the dates, so no Region is warned late, and
-  every date must be on or after the "EOL no sooner than" floor. The later
-  Regional dates don't appear in the diff. Every other region-qualified form
-  stops the run.
+  every date must be on or after the "EOL no sooner than" floor. Notice-only
+  floors such as `at least 45-day EOL notice will be provided` count as no
+  floor. The later Regional dates don't appear in the diff. Every other
+  region-qualified form stops the run.
 - Cards with no lifecycle fields or no day-precision date are listed under
   "Model cards without lifecycle fields" and emit notices.
 - Links from the card index, as Markdown links, reference definitions, or
