@@ -334,9 +334,6 @@
     {
       "id": "mistral-ocr-4-0",
       "source": "https://docs.mistral.ai/models",
-      "announced": "2026-09-29",
-      "shutdown": "2026-09-30",
-      "replacement_note": "Mistral lists OCR 4.1 as the alternative",
       "distributions": [
         {
           "via": "azure-ai-foundry",
@@ -344,14 +341,14 @@
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
-      ]
+      ],
+      "announced": "2026-09-29",
+      "shutdown": "2026-09-30",
+      "replacement_note": "Mistral lists OCR 4.1 as the alternative"
     },
     {
       "id": "mistral-medium-3-5",
       "source": "https://docs.mistral.ai/models",
-      "announced": "2026-10-31",
-      "shutdown": "2027-04-30",
-      "replacement_note": "Mistral lists Mistral Large 4 as the alternative",
       "distributions": [
         {
           "via": "azure-ai-foundry",
@@ -359,7 +356,10 @@
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
-      ]
+      ],
+      "announced": "2026-10-31",
+      "shutdown": "2027-04-30",
+      "replacement_note": "Mistral lists Mistral Large 4 as the alternative"
     },
     {
       "id": "voxtral-mini-tts-2603",
@@ -391,9 +391,9 @@
     },
     {
       "id": "codestral-2508",
+      "source": "https://docs.mistral.ai/models",
       "announced": "2026-11-30",
-      "shutdown": "2026-12-31",
-      "source": "https://docs.mistral.ai/models"
+      "shutdown": "2026-12-31"
     }
   ]
 }
