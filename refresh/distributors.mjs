@@ -502,6 +502,7 @@ const BEDROCK_CARD_MONTH = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|
 const BEDROCK_CARD_DAY = new RegExp(`^${BEDROCK_CARD_MONTH} \\d{1,2}, (?:19|20)\\d{2}$`, 'i')
 const BEDROCK_CARD_MONTH_ONLY = new RegExp(`^${BEDROCK_CARD_MONTH} (?:19|20)\\d{2}$`, 'i')
 const BEDROCK_CARD_NO_EOL = /^(?:N\/A|Not announced\.?)$/
+const BEDROCK_CARD_NO_FLOOR = /^(?:(?:n\/a|not applicable)\b|at least (?:1[- ](?:day|month)|(?:[2-9]|[1-9]\d{1,2})(?:-(?:day|month)| (?:day|days|month|months))) EOL notice will be provided\.?$)/i
 const BEDROCK_CARD_ORDINAL_DAY = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)? (${BEDROCK_CARD_MONTH}) ((?:19|20)\\d{2})$`, 'i')
 const BEDROCK_REGION_GROUPS = new Map([
   ['AWS GovCloud (US)', ['us-gov-east-1', 'us-gov-west-1']],
@@ -636,8 +637,10 @@ export function parseBedrockModelCardMarkdown(markdown, source) {
     const skip = reason => ({ records: [], skipped: [{ source, ids: [...ids], reason }] })
     const regionDates = []
     const regionRows = []
+    const availableRegions = new Set()
     for (const row of tables.flat(1)) {
       const region = bedrockCardText(row[0] ?? '').match(BEDROCK_CARD_ROW_REGION)?.[1]
+      if (region) availableRegions.add(region)
       for (const cell of row) {
         const { visible, lifecycle: mentionsLifecycle } = bedrockLifecycleCell(cell)
         if (!mentionsLifecycle) continue
@@ -659,7 +662,7 @@ export function parseBedrockModelCardMarkdown(markdown, source) {
     const floor = fields.get('EOL no sooner than')
     const candidates = []
     let floorDate
-    if (floor !== undefined && !/^(?:n\/a|not applicable)\b/i.test(floor)) {
+    if (floor !== undefined && !BEDROCK_CARD_NO_FLOOR.test(floor)) {
       floorDate = bedrockCardDate(floor, 'EOL no sooner than', true)
       if (floorDate) candidates.push(floorDate)
     }
@@ -693,8 +696,10 @@ export function parseBedrockModelCardMarkdown(markdown, source) {
         if (date !== expected) throw new Error(`region EOL ${date} for ${region} differs from Model EOL date ${expected}`)
       }
       for (const group of new Set([...grouped.regions.values()].map(entry => entry.group))) {
-        const shown = regionRows.some(({ region }) => grouped.regions.get(region)?.group === group)
-        if (!shown) throw new Error(`Model EOL date ${eol} dates ${group}, but no Region row shows an EOL for it`)
+        const shown = regionRows.length
+          ? regionRows.some(({ region }) => grouped.regions.get(region)?.group === group)
+          : [...availableRegions].some(region => grouped.regions.get(region)?.group === group)
+        if (!shown) throw new Error(`Model EOL date ${eol} dates ${group}, but no Region row ${regionRows.length ? 'shows an EOL for' : 'lists'} it`)
       }
     } else {
       // "EOL: <date> (certain regions)" dates only some Regions, so other Region rows may retire later, never earlier.

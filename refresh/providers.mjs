@@ -670,6 +670,11 @@ function openAIReplacement(fragment) {
 }
 
 const OPENAI_NON_MODEL_TOKEN = /^\/v\d+\/[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*$|^[A-Z][A-Za-z-]*(?: [A-Z][A-Za-z-]*)* API$|^OpenAI-Beta: [a-z_]+=v\d+$/
+const OPENAI_NON_MODEL_PRODUCTS = new Set([
+  'Agent Builder',
+  'Evals API and dashboard, Datasets, prompt optimizer, and graders for eval workflows',
+])
+const isOpenAINonModelToken = token => OPENAI_NON_MODEL_TOKEN.test(token) || OPENAI_NON_MODEL_PRODUCTS.has(token)
 
 /** Parse the OpenAI docs page, whose announcement date is a per-row notice date or a section heading. */
 const OPENAI_EARLIEST_ESTIMATE = /\s+earliest estimate$/i
@@ -727,7 +732,7 @@ export function parseOpenAIDeprecations(html, sourceUrl = PROVIDERS.openai.depre
       const modelTokens = parsedModels.flatMap(parsedModel => [parsedModel.id, ...parsedModel.aliases])
       const invalidTokens = modelTokens.filter(token => !MODEL_ID_PATTERN.test(token))
       if (invalidTokens.length) {
-        const unclassified = invalidTokens.find(token => !OPENAI_NON_MODEL_TOKEN.test(token))
+        const unclassified = invalidTokens.find(token => !isOpenAINonModelToken(token))
         if (unclassified) throw new Error(`openai deprecations table refused row: invalid-model-id: ${unclassified}`)
         if (invalidTokens.length < modelTokens.length) {
           throw new Error(`openai deprecations table refused row: model ids beside endpoint-or-product tokens: ${modelTokens.join(', ')}`)
@@ -1487,11 +1492,36 @@ function mistralDate(text, id, field) {
 function mistralTableKind(table) {
   const labels = table.header.map(cell => markdownCellPlainText(cell).toLowerCase())
   if (labels.join('|') === MISTRAL_LIFECYCLE_HEADER.join('|')) return 'lifecycle'
+  if (labels.join('|') === MISTRAL_HTML_LIFECYCLE_HEADER.join('|')) return 'compact-lifecycle'
   if (labels.join('|') === MISTRAL_OVERVIEW_HEADER.join('|')) return 'overview'
   const lifecycle = labels.some(label => /deprecat|retire|replacement|alternative/.test(label)) ||
     labels.filter(label => ['model', 'version', 'api', 'api name', 'status'].includes(label)).length >= 2
   if (lifecycle) throw new Error(`mistral deprecations table has unrecognised or ambiguous header: ${table.header.join(' | ')}`)
   return undefined
+}
+
+/** Validate and record one row from Mistral's 6-column deprecated-models table (Markdown or HTML). */
+function recordMistralCompactRow({ model, versionText, apiHtml, deprecationText, retirementText, alternativeText, position, allowCommas, sourceUrl, records, skipped }) {
+  const version = MISTRAL_NONE.has(versionText) ? '' : versionText
+  const ids = mistralApiIds(apiHtml, `${model || '(unnamed model)'} (${position})`, { allowCommas })
+  if (!ids.length) {
+    skipped.push({ model, version })
+    return
+  }
+  const [id, ...aliases] = ids
+  if (/-latest$/i.test(id)) throw new Error(`mistral deprecations row ${id} lists a -latest alias as its model id`)
+  const unknown = aliases.find(alias => !isMistralAlias(id, alias))
+  if (unknown) throw new Error(`mistral deprecations row ${id} lists ${unknown}, which is not a -latest alias, ${id} without its vendor prefix, or ${id} without its snapshot suffix`)
+  const announced = mistralDate(deprecationText, id, 'deprecation')
+  const shutdown = mistralDate(retirementText, id, 'retirement')
+  if (shutdown < announced) throw new Error(`mistral deprecations row ${id} has shutdown before announcement`)
+  const record = { id, announced, shutdown, source: sourceUrl }
+  if (!MISTRAL_NONE.has(alternativeText)) record.replacement_note = `Mistral lists ${alternativeText} as the alternative`
+  const previous = records.get(id)
+  if (previous && (previous.announced !== announced || previous.shutdown !== shutdown || !sameReplacementPayload(previous, record))) {
+    throw new Error(`mistral deprecations page has conflicting rows for ${id}`)
+  }
+  if (!previous) records.set(id, record)
 }
 
 /** Parse the Markdown copy of Mistral's models page; records cite sourceUrl, the human page. */
@@ -1524,6 +1554,28 @@ export function parseMistralDeprecationsMarkdown(markdown, sourceUrl = PROVIDERS
           throw new Error(`mistral models overview lists ${markdownCellPlainText(cells[1]) || markdownCellPlainText(cells[0])} as ${status} without lifecycle dates`)
         }
       }
+    }
+    if (kind === 'compact-lifecycle') {
+      const heading = markdownCellPlainText(table.heading ?? '')
+      if (!/deprecat|retir/i.test(heading)) throw new Error(`mistral lifecycle table is not under a deprecated or retired models heading: ${heading || '(none)'}`)
+      if (!table.rows.length) continue
+      recognisedTables++
+      for (const [index, cells] of table.rows.entries()) {
+        recordMistralCompactRow({
+          model: markdownCellPlainText(cells[0]),
+          versionText: markdownCellPlainText(cells[1]),
+          apiHtml: markdownCellHtml(cells[2]),
+          deprecationText: markdownCellPlainText(cells[3]),
+          retirementText: markdownCellPlainText(cells[4]),
+          alternativeText: markdownCellPlainText(cells[5]),
+          position: `row ${index + 1}`,
+          allowCommas: true,
+          sourceUrl,
+          records,
+          skipped,
+        })
+      }
+      continue
     }
     if (kind !== 'lifecycle' || !table.rows.length) continue
     recognisedTables++
@@ -1581,7 +1633,7 @@ function mistralVisibleHtml(html) {
 }
 
 /** The ids in an API cell, one per inline-code chip element; the first is the model, the rest are aliases. */
-function mistralApiIds(cellHtml, label) {
+function mistralApiIds(cellHtml, label, { allowCommas = false } = {}) {
   const chips = []
   const outside = []
   let chip
@@ -1605,8 +1657,12 @@ function mistralApiIds(cellHtml, label) {
   }
   if (chip) throw new Error(`mistral deprecations row ${label} has an unclosed API id chip`)
   outside.push(cellHtml.slice(cursor))
-  const loose = plainText(outside.join(' '))
-  if (chips.length ? loose : !MISTRAL_NONE.has(loose)) {
+  const outsideTexts = outside.map(plainText)
+  const loose = outsideTexts.filter(Boolean).join(' ')
+  const validOutside = chips.length
+    ? outsideTexts.every((text, index) => (allowCommas && index > 0 && index < outsideTexts.length - 1 ? text === '' || text === ',' : text === ''))
+    : MISTRAL_NONE.has(loose)
+  if (!validOutside) {
     throw new Error(`mistral deprecations row ${label} has API text outside an id chip: ${loose}`)
   }
   for (const id of chips) {
@@ -1664,27 +1720,19 @@ export function parseMistralDeprecationsHtml(html, sourceUrl = PROVIDERS.mistral
         throw new Error(`mistral deprecations table ${position} is not ${MISTRAL_HTML_LIFECYCLE_HEADER.length} data cells: ${row.cells.map(cell => `<${cell.kind}>`).join('') || '(no cells)'}`)
       }
       const [modelCell, versionCell, apiCell, deprecationCell, retirementCell, alternativeCell] = row.cells
-      const model = modelCell.text
-      const version = MISTRAL_NONE.has(versionCell.text) ? '' : versionCell.text
-      const ids = mistralApiIds(apiCell.html, `${model || '(unnamed model)'} (${position})`)
-      if (!ids.length) {
-        skipped.push({ model, version })
-        continue
-      }
-      const [id, ...aliases] = ids
-      if (/-latest$/i.test(id)) throw new Error(`mistral deprecations row ${id} lists a -latest alias as its model id`)
-      const unknown = aliases.find(alias => !isMistralAlias(id, alias))
-      if (unknown) throw new Error(`mistral deprecations row ${id} lists ${unknown}, which is not a -latest alias, ${id} without its vendor prefix, or ${id} without its snapshot suffix`)
-      const announced = mistralDate(deprecationCell.text, id, 'deprecation')
-      const shutdown = mistralDate(retirementCell.text, id, 'retirement')
-      if (shutdown < announced) throw new Error(`mistral deprecations row ${id} has shutdown before announcement`)
-      const record = { id, announced, shutdown, source: sourceUrl }
-      if (!MISTRAL_NONE.has(alternativeCell.text)) record.replacement_note = `Mistral lists ${alternativeCell.text} as the alternative`
-      const previous = records.get(id)
-      if (previous && (previous.announced !== announced || previous.shutdown !== shutdown || !sameReplacementPayload(previous, record))) {
-        throw new Error(`mistral deprecations page has conflicting rows for ${id}`)
-      }
-      if (!previous) records.set(id, record)
+      recordMistralCompactRow({
+        model: modelCell.text,
+        versionText: versionCell.text,
+        apiHtml: apiCell.html,
+        deprecationText: deprecationCell.text,
+        retirementText: retirementCell.text,
+        alternativeText: alternativeCell.text,
+        position,
+        allowCommas: false,
+        sourceUrl,
+        records,
+        skipped,
+      })
     }
   }
   if (!recognisedTables) throw new Error('mistral models page has no recognised deprecated models table with data rows')

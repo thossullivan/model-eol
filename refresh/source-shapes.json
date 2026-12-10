@@ -39,8 +39,7 @@
     "mistral": {
       "url": "https://docs.mistral.ai/models.md",
       "tables": [
-        "model | api name | status | context | summary [5 cols]",
-        "model | api name | status | context | summary | deprecation | retirement | replacement [8 cols]"
+        "model | version | api | deprecation | retirement | alternative [6 cols]"
       ]
     },
     "openai": {

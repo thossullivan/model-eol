@@ -137,6 +137,49 @@ await test('Markdown, an empty page, a page without the table, or a table withou
   strictAssert.throws(() => parseMistralDeprecationsHtml(page.split('</body>').join('<script>never closed</body>')), /unclosed <script> element/)
 })
 
+const compactMd = (rows, heading = '## Deprecated & retired models') => [
+  heading,
+  '',
+  '| Model | Version | API | Deprecation | Retirement | Alternative |',
+  '| --- | --- | --- | --- | --- | --- |',
+  ...rows,
+].join('\n')
+
+await test('the 6-column Markdown table matches the HTML parser record and skipped shapes', () => {
+  const md = compactMd([
+    '| [Codestral](/llms/models/codestral-25-08/llms.txt) | `25.08` | `codestral-2508`, `codestral-latest` | 2026-11-30 | 2026-12-31 | - |',
+    '| [Mistral Large 3](/llms/models/mistral-large-3-25-12/llms.txt) | `25.12` | `mistral-large-2512` | 2026-10-31 | 2027-04-30 | [Mistral Large 4](/llms/models/mistral-large-4-0/llms.txt) |',
+    '| [GLM 5.2](/llms/models/zai-glm-5-2/llms.txt) | `5.2` | `zai-glm-5-2`, `glm-5-2` | 2026-09-29 | 2026-10-31 | [GLM 5.3](/llms/models/zai-glm-5-3/llms.txt) |',
+    '| [Mistral NeMo](/llms/models/mistral-nemo-12b-24-07/llms.txt) | `24.07` | `open-mistral-nemo-2407`, `open-mistral-nemo` | 2026-05-22 | 2026-07-31 | [Ministral 3 (8B)](/llms/models/ministral-3-8b-25-12/llms.txt) |',
+    '| [Voxtral Mini](/llms/models/voxtral-mini-25-07/llms.txt) | `25.07` | - | 2026-02-27 | 2026-05-31 | [Voxtral Mini Transcribe 2](/llms/models/voxtral-mini-transcribe-26-02/llms.txt) |',
+    '| [Mistral Next](/llms/models/mistral-next/llms.txt) | - | - | - | - | [Mistral Large 3](/llms/models/mistral-large-3-25-12/llms.txt) |',
+  ])
+  const result = parseMistralDeprecationsMarkdown(md)
+  strictAssert.deepEqual(result.records, [
+    { id: 'codestral-2508', announced: '2026-11-30', shutdown: '2026-12-31', source: PROVIDERS.mistral.deprecationsUrl },
+    { id: 'mistral-large-2512', announced: '2026-10-31', shutdown: '2027-04-30', source: PROVIDERS.mistral.deprecationsUrl, replacement_note: 'Mistral lists Mistral Large 4 as the alternative' },
+    { id: 'zai-glm-5-2', announced: '2026-09-29', shutdown: '2026-10-31', source: PROVIDERS.mistral.deprecationsUrl, replacement_note: 'Mistral lists GLM 5.3 as the alternative' },
+    { id: 'open-mistral-nemo-2407', announced: '2026-05-22', shutdown: '2026-07-31', source: PROVIDERS.mistral.deprecationsUrl, replacement_note: 'Mistral lists Ministral 3 (8B) as the alternative' },
+  ])
+  strictAssert.deepEqual(result.skipped, [
+    { model: 'Voxtral Mini', version: '25.07' },
+    { model: 'Mistral Next', version: '' },
+  ])
+})
+
+await test('the 6-column Markdown table enforces heading, chip, alias, and date guards', () => {
+  const mdRow = (api, dep = '2026-11-30', ret = '2026-12-31') => `| [Model](/m) | \`1.0\` | ${api} | ${dep} | ${ret} | - |`
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('`model-a-2501`')], '## Model catalog')), /not under a deprecated or retired models heading: Model catalog/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('model-a-2501')])), /API text outside an id chip: model-a-2501/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('`model-a-2501` or later')])), /API text outside an id chip: or later/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow(', `model-a-2501`')])), /API text outside an id chip: ,/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('`model-a-2501`,, `model-a-latest`')])), /API text outside an id chip: ,,/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('`model-latest`, `model-2501`')])), /lists a -latest alias as its model id/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('`mistral-small-2501`, `mistral-small-2503`')])), /lists mistral-small-2503, which is not a -latest alias/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('`model-a-2501`', '2026-12-31', '2026-11-30')])), /shutdown before announcement/)
+  strictAssert.throws(() => parseMistralDeprecationsMarkdown(compactMd([mdRow('`model-a-2501`'), mdRow('`model-a-2501`', '2026-10-31', '2026-12-31')])), /conflicting rows for model-a-2501/)
+})
+
 if (failures) {
   console.error(`${failures} Mistral HTML test(s) failed`)
   process.exit(1)
