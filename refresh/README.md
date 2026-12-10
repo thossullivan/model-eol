@@ -170,8 +170,12 @@ such header.
   status and lifecycle, and replacement IDs. Prose such as notes and the
   `source` URL is left out, because the two copies differ in punctuation, and
   so are record order and the order of aliases and replacement options. Any
-  difference is a source conflict that names the records; the Markdown result
-  is kept.
+  lifecycle difference is a source conflict that names the records; the
+  Markdown result is kept. When a record appears in only one representation
+  and carries no lifecycle dates, no replacement IDs, and an active (or unset)
+  status/lifecycle, it is emitted as a notice rather than a conflict so
+  newly launched active models with Markdown/HTML sync lag do not fail strict
+  cross-checks.
 - When the HTML page fails but the Markdown copy parses, the Markdown result
   is used and the failure is a source conflict, because the next break of the
   Markdown copy would have no fallback.

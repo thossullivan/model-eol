@@ -236,6 +236,54 @@ await test('the CLI reports a fallback in the diff, fails it under strict cross-
   }
 })
 
+await test('one-sided dateless active records emit a notice without failing strict mode, while dated or non-active differences still fail', async () => {
+  const { notices, notice } = collect()
+  const base = [{ vertexId: 'gemini-2.5-pro', shutdown: '2026-12-01' }]
+  const htmlOnlyNew = [...base, { vertexId: 'gemini-nano-banana-3' }]
+  const result = await readPageSource({ ...pages(base, htmlOnlyNew), env: strict, notice })
+  strictAssert.equal(result.representation, 'markdown')
+  strictAssert.deepEqual(result.conflicts, [])
+  strictAssert.deepEqual(notices, ['notice: example deprecations Markdown copy and HTML page differ on 1 dateless active record (gemini-nano-banana-3); Markdown copy kept'])
+
+  const azureBase = [{ azureId: 'openai/gpt-4o', version: '2024-08-06', lifecycle: 'GA', shutdown: '2026-10-01' }]
+  const azureExtra = [...azureBase, { azureId: 'openai/gpt-new', version: '1', lifecycle: 'GA' }]
+  const azureNotices = collect()
+  const azureResult = await readPageSource({ ...pages(azureExtra, azureBase), env: strict, notice: azureNotices.notice })
+  strictAssert.deepEqual(azureResult.conflicts, [])
+  strictAssert.deepEqual(azureNotices.notices, ['notice: example deprecations Markdown copy and HTML page differ on 1 dateless active record (openai/gpt-new version 1); Markdown copy kept'])
+
+  // A model present on both sides where only one side has a date is a real disagreement, not dateless sync lag.
+  await strictAssert.rejects(
+    readPageSource({ ...pages(base, [{ vertexId: 'gemini-2.5-pro' }]), env: strict, notice: () => {} }),
+    /disagree: 1 record differs \(gemini-2\.5-pro\).*MODEL_EOL_CROSS_CHECKS=strict refuses it/s
+  )
+  // A one-sided record with a date, non-active status/lifecycle, or replacement still fails strict mode.
+  for (const extra of [
+    { vertexId: 'gemini-dated', shutdown: '2027-06-01' },
+    { id: 'model-dep', status: 'deprecated' },
+    { azureId: 'openai/gpt-dep', version: '1', lifecycle: 'Deprecated' },
+    { id: 'model-rep', replacement: 'model-next' },
+  ]) {
+    await strictAssert.rejects(
+      readPageSource({ ...pages(base, [...base, extra]), env: strict, notice: () => {} }),
+      /disagree: 1 record differs.*MODEL_EOL_CROSS_CHECKS=strict refuses it/s,
+      JSON.stringify(extra)
+    )
+  }
+
+  // Mixed differences still report the real conflict and emit the notice for the dateless lag.
+  const mixedNotices = collect()
+  const mixed = await readPageSource({
+    ...pages(base, [{ vertexId: 'gemini-2.5-pro', shutdown: '2027-01-01' }, { vertexId: 'gemini-nano-banana-3' }]),
+    env: warn,
+    notice: mixedNotices.notice,
+  })
+  strictAssert.equal(mixed.conflicts.length, 1)
+  strictAssert.equal(mixed.conflicts[0].differences.length, 2)
+  strictAssert.ok(mixedNotices.notices.some(line => line.includes('1 dateless active record (gemini-nano-banana-3)')))
+  strictAssert.ok(mixedNotices.notices.some(line => line.includes('warning: example deprecations Markdown copy and HTML page disagree: 1 record differs (gemini-2.5-pro)')))
+})
+
 if (failures) {
   console.error(`${failures} representation test(s) failed`)
   process.exit(1)

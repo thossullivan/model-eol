@@ -7,6 +7,7 @@ const COMPARED_FIELDS = [
 ]
 const MAX_LISTED_DIFFERENCES = 5
 const MAX_DETAIL_LINES = 20
+const ACTIVE_LIFECYCLES = new Set(['GA', 'Preview', 'Active'])
 
 const sortedIfList = value => Array.isArray(value) ? [...value].sort() : value
 
@@ -20,6 +21,35 @@ export function comparableRecords(records) {
 const recordLabel = record => {
   const parsed = JSON.parse(record)
   return [parsed.section, parsed.id ?? parsed.vertexId ?? parsed.azureId, parsed.version && `version ${parsed.version}`].filter(Boolean).join(' ')
+}
+
+const isDatelessActiveRecord = parsed =>
+  parsed.announced === undefined &&
+  parsed.shutdown === undefined &&
+  parsed.date_precision === undefined &&
+  parsed.replacement === undefined &&
+  parsed.replacement_options === undefined &&
+  (parsed.status === undefined || parsed.status === 'active') &&
+  (parsed.lifecycle === undefined || ACTIVE_LIFECYCLES.has(parsed.lifecycle))
+
+/** Split representation differences into real lifecycle disagreements and one-sided dateless active sync lag. */
+export function partitionRepresentationDifferences(markdownRecords, htmlRecords) {
+  const differences = representationDifferences(markdownRecords, htmlRecords)
+  if (!differences.length) return { differences: [], dateless: [] }
+  const markdownLabels = new Set(comparableRecords(markdownRecords).map(recordLabel))
+  const htmlLabels = new Set(comparableRecords(htmlRecords).map(recordLabel))
+  const lifecycle = []
+  const dateless = []
+  for (const line of differences) {
+    const markdownOnly = line.startsWith('Markdown only: ')
+    const json = line.slice(line.indexOf(':') + 2)
+    const parsed = JSON.parse(json)
+    const label = recordLabel(json)
+    const otherSideHasLabel = markdownOnly ? htmlLabels.has(label) : markdownLabels.has(label)
+    if (!otherSideHasLabel && isDatelessActiveRecord(parsed)) dateless.push(line)
+    else lifecycle.push(line)
+  }
+  return { differences: lifecycle, dateless }
 }
 
 /** Lines naming each record one representation has and the other lacks; empty when they agree. */
@@ -37,10 +67,18 @@ export function representationDifferences(markdownRecords, htmlRecords) {
   return differences
 }
 
+const differenceLabels = differences => [...new Set(differences.map(line => recordLabel(line.slice(line.indexOf(':') + 2))))]
+
 const differenceSummary = differences => {
-  const labels = [...new Set(differences.map(line => recordLabel(line.slice(line.indexOf(':') + 2))))]
+  const labels = differenceLabels(differences)
   const listed = labels.slice(0, MAX_LISTED_DIFFERENCES).join(', ')
   return `${labels.length} ${labels.length === 1 ? 'record differs' : 'records differ'} (${listed}${labels.length > MAX_LISTED_DIFFERENCES ? ', ...' : ''})`
+}
+
+const datelessSummary = dateless => {
+  const labels = differenceLabels(dateless)
+  const listed = labels.slice(0, MAX_LISTED_DIFFERENCES).join(', ')
+  return `${labels.length} dateless active ${labels.length === 1 ? 'record' : 'records'} (${listed}${labels.length > MAX_LISTED_DIFFERENCES ? ', ...' : ''})`
 }
 
 /** One line for a representation conflict, as the semantic diff and the refresh notices print it. */
@@ -85,7 +123,10 @@ export async function readPageSource({ via, markdown, html, env = process.env, n
   } else if (secondary.error) {
     conflict = { via, source: 'representation', reason: 'html-failed', markdownUrl: markdown.url, htmlUrl: html.url, htmlError: errorText(secondary.error) }
   } else {
-    const differences = representationDifferences(primary.result.records, secondary.result.records)
+    const { differences, dateless } = partitionRepresentationDifferences(primary.result.records, secondary.result.records)
+    if (dateless.length) {
+      notice(`notice: ${via} Markdown copy and HTML page differ on ${datelessSummary(dateless)}; Markdown copy kept`)
+    }
     if (differences.length) conflict = { via, source: 'representation', reason: 'disagreement', markdownUrl: markdown.url, htmlUrl: html.url, differences }
   }
   const chosen = primary.error ? secondary : primary
