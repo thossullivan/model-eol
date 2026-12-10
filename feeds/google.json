@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "google",
-  "generated": "2026-12-07T17:17:49.515Z",
+  "generated": "2026-12-10T16:07:09.632Z",
   "source": "https://aistudio.google.com/docs/deprecations",
   "models": [
     {
@@ -52,7 +52,7 @@
           "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
         }
       ],
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "gemini-3-pro-image",
@@ -86,7 +86,7 @@
       "source": "https://aistudio.google.com/docs/deprecations",
       "shutdown": "2026-06-25",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "gemini-3.1-pro-preview",
@@ -217,7 +217,7 @@
       "source": "https://aistudio.google.com/docs/deprecations",
       "shutdown": "2026-01-15",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "gemini-2.5-flash-preview-09-25",
@@ -273,7 +273,7 @@
       "source": "https://aistudio.google.com/docs/deprecations",
       "shutdown": "2025-11-14",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "gemini-2.0-flash-lite-preview",
@@ -432,7 +432,7 @@
       ],
       "shutdown": "2026-08-17",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "imagen-4.0-ultra-generate-001",
@@ -446,14 +446,14 @@
       ],
       "shutdown": "2026-08-17",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "imagen-4.0-fast-generate-001",
       "source": "https://aistudio.google.com/docs/deprecations",
       "shutdown": "2026-08-17",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "imagen-3.0-generate-002",
@@ -467,21 +467,21 @@
       ],
       "shutdown": "2025-11-10",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "imagen-4.0-generate-preview-06-06",
       "source": "https://aistudio.google.com/docs/deprecations",
       "shutdown": "2026-02-17",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "imagen-4.0-ultra-generate-preview-06-06",
       "source": "https://aistudio.google.com/docs/deprecations",
       "shutdown": "2026-02-17",
       "date_precision": "earliest",
-      "replacement": "gemini-nano-banana-2.1"
+      "replacement": "gemini-nano-banana-3"
     },
     {
       "id": "veo-3.0-generate-001",
@@ -574,7 +574,15 @@
     },
     {
       "id": "lyria-realtime-exp",
-      "source": "https://aistudio.google.com/docs/deprecations"
+      "source": "https://aistudio.google.com/docs/deprecations",
+      "shutdown": "2026-12-15",
+      "date_precision": "earliest",
+      "replacement_options": [
+        "BidiGenerateMusic",
+        "lyria-3.5",
+        "lyria-3-clip-preview"
+      ],
+      "replacement_note": "None (lyria-realtime-exp and the Live Music API BidiGenerateMusic endpoint will shut down on December 15, 2026, with no automatic rerouting. For non-real-time music generation, see lyria-3.5 and lyria-3-clip-preview.)"
     },
     {
       "id": "gemini-robotics-er-1.6-preview",
@@ -868,6 +876,16 @@
     {
       "id": "gemini-4-live-translate",
       "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-nano-banana-3",
+      "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-transcribe-1"
+    },
+    {
+      "id": "gemini-transcribe-live-1"
     }
   ]
 }
