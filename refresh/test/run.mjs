@@ -5510,6 +5510,30 @@ reviewTest('OpenAI skips the live Agent Builder and Evals workflow product rows 
     strictAssert.throws(() => parseOpenAIDeprecations(shapesOpenAIPage(cell) + openAIValidTable), /openai deprecations table refused row: (?:invalid-model-id|model ids beside endpoint-or-product tokens): /, cell)
   }
 })
+reviewTest('OpenAI collects all row errors across a page instead of stopping on the first bad row', () => {
+  const twoBadRows = '<h2>2026-10-15: Deprecations</h2><table><tr><th>Shutdown date</th><th>Model / system</th><th>Recommended replacement</th></tr><tr><td>January 14, 2027</td><td><code>gpt-4o*</code></td><td><code>gpt-6-luna</code></td></tr><tr><td>January 14, 2027</td><td><code>gpt-4o:latest</code></td><td><code>gpt-6-luna</code></td></tr></table>'
+  strictAssert.throws(
+    () => parseOpenAIDeprecations(twoBadRows),
+    error => error.message.includes('openai deprecations table failed for 2 rows:') && error.message.includes('gpt-4o*') && error.message.includes('gpt-4o:latest')
+  )
+})
+reviewTest('Bedrock collects all failing model card errors in one run instead of stopping on the first broken card', async () => {
+  const index = '- [Card A](model-card-a.html)\n- [Card B](model-card-b.html)\n'
+  const badA = '# Card A\n\n| Model ID |\n| --- |\n| anthropic.a-v1:0 |\n\n+ **EOL no sooner than:** TBD\n'
+  const badB = '# Card B\n\n| Model ID |\n| --- |\n| anthropic.b-v1:0 |\n\n+ **Legacy period:** six weeks\n'
+  const legacy = '### Legacy\n- **Model name:** Example\n- **Model ID:** `example.legacy-v1:0`\n- **Regions:** us-east-1\n- **Legacy date:** 2026-01-01\n- **EOL date:** 2026-06-01\n- **Public extended access start date:** N/A\n'
+  const fetchImpl = async url => {
+    if (url.endsWith('model-lifecycle-legacy.md')) return new Response(legacy)
+    if (url.endsWith('model-cards.md')) return new Response(index)
+    if (url.endsWith('model-card-a.md')) return new Response(badA)
+    if (url.endsWith('model-card-b.md')) return new Response(badB)
+    return new Response('not found', { status: 404 })
+  }
+  await strictAssert.rejects(
+    loadDistributorSource('aws-bedrock', { env: {}, notice: () => {}, fetchImpl }),
+    error => error.message.includes('aws-bedrock model cards failed for 2 cards:') && error.message.includes('model-card-a.html') && error.message.includes('model-card-b.html')
+  )
+})
 reviewTest('PR 126 review: Vertex keeps the available row when the archive repeats it with the same date', () => {
   for (const [first, second] of [['available', 'archive'], ['archive', 'available']]) {
     const tables = { available: `<h3>Embeddings models</h3>${precisionVertexTable(['text-embedding-a', 'April 1, 2027'])}`, archive: `<h3 id="retired-models">Retired models</h3>${precisionVertexTable(['text-embedding-a', 'April 1, 2027'])}` }

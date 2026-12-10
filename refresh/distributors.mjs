@@ -1728,13 +1728,22 @@ async function loadBedrockCards(config, options) {
     : await fetchBody(config.indexFetchUrl, config.name, options.fetchImpl)
   const records = []
   const skipped = []
+  const errors = []
   for (const url of parseBedrockModelCardsIndexMarkdown(index)) {
-    const markdown = options.fixtures
-      ? readBedrockCardFixture(options.fixtures, path.join(config.cardFixtureDir, path.basename(new URL(bedrockMarkdownUrl(url)).pathname)), url)
-      : await fetchBedrockCard(url, config, options)
-    const parsed = parseBedrockModelCardMarkdown(markdown, url)
-    records.push(...parsed.records)
-    skipped.push(...parsed.skipped)
+    try {
+      const markdown = options.fixtures
+        ? readBedrockCardFixture(options.fixtures, path.join(config.cardFixtureDir, path.basename(new URL(bedrockMarkdownUrl(url)).pathname)), url)
+        : await fetchBedrockCard(url, config, options)
+      const parsed = parseBedrockModelCardMarkdown(markdown, url)
+      records.push(...parsed.records)
+      skipped.push(...parsed.skipped)
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) {
+    throw new Error(`aws-bedrock model cards failed for ${errors.length} cards:\n${errors.map(error => `  - ${error.message}`).join('\n')}`)
   }
   return { records, skipped }
 }

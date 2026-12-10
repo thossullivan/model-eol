@@ -707,6 +707,7 @@ export function parseOpenAIDeprecations(html, sourceUrl = PROVIDERS.openai.depre
   const tables = [...content.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)]
   const records = []
   const skippedReasons = new Set()
+  const errors = []
   let recognisedTables = 0
 
   for (const table of tables) {
@@ -724,46 +725,55 @@ export function parseOpenAIDeprecations(html, sourceUrl = PROVIDERS.openai.depre
     if (headers.notice >= 0) openAIAssertRowShape(rows[headers.row], rows[headers.row])
 
     for (const row of rows.slice(headers.row + 1)) {
-      if (headers.notice >= 0) openAIAssertRowShape(row, rows[headers.row])
-      const modelCell = row.cells[headers.model]
-      if (!modelCell || !modelCell.text) continue
-      const parsedModels = openAIModelIds(modelCell.html)
-      if (!parsedModels) throw new Error('openai deprecations table contains a row without a model id')
-      const modelTokens = parsedModels.flatMap(parsedModel => [parsedModel.id, ...parsedModel.aliases])
-      const invalidTokens = modelTokens.filter(token => !MODEL_ID_PATTERN.test(token))
-      if (invalidTokens.length) {
-        const unclassified = invalidTokens.find(token => !isOpenAINonModelToken(token))
-        if (unclassified) throw new Error(`openai deprecations table refused row: invalid-model-id: ${unclassified}`)
-        if (invalidTokens.length < modelTokens.length) {
-          throw new Error(`openai deprecations table refused row: model ids beside endpoint-or-product tokens: ${modelTokens.join(', ')}`)
+      try {
+        if (headers.notice >= 0) openAIAssertRowShape(row, rows[headers.row])
+        const modelCell = row.cells[headers.model]
+        if (!modelCell || !modelCell.text) continue
+        const parsedModels = openAIModelIds(modelCell.html)
+        if (!parsedModels) throw new Error('openai deprecations table contains a row without a model id')
+        const modelTokens = parsedModels.flatMap(parsedModel => [parsedModel.id, ...parsedModel.aliases])
+        const invalidTokens = modelTokens.filter(token => !MODEL_ID_PATTERN.test(token))
+        if (invalidTokens.length) {
+          const unclassified = invalidTokens.find(token => !isOpenAINonModelToken(token))
+          if (unclassified) throw new Error(`openai deprecations table refused row: invalid-model-id: ${unclassified}`)
+          if (invalidTokens.length < modelTokens.length) {
+            throw new Error(`openai deprecations table refused row: model ids beside endpoint-or-product tokens: ${modelTokens.join(', ')}`)
+          }
+          skippedReasons.add('endpoint-or-product-row')
+          continue
         }
-        skippedReasons.add('endpoint-or-product-row')
-        continue
-      }
 
-      const announced = headers.notice >= 0 ? openAINoticeDate(row.cells[headers.notice], parsedModels[0].id) : tableAnnounced
-      const shutdownCell = row.cells[headers.date]
-      if (!shutdownCell || !dateFromText(shutdownCell.text)) throw new Error(`openai deprecations entry ${parsedModels[0].id} has no valid shutdown date`)
-      const { shutdown, date_precision } = openAIShutdownDate(shutdownCell.text, parsedModels[0].id)
-      if (headers.status >= 0) {
-        const status = row.cells[headers.status]?.text.trim() ?? ''
-        if (!openAIStatusAccepted(status, shutdown, today)) {
-          throw new Error(`openai deprecations entry ${parsedModels[0].id} has an unrecognised status for shutdown ${shutdown} on ${today}: ${status || '(empty)'}`)
+        const announced = headers.notice >= 0 ? openAINoticeDate(row.cells[headers.notice], parsedModels[0].id) : tableAnnounced
+        const shutdownCell = row.cells[headers.date]
+        if (!shutdownCell || !dateFromText(shutdownCell.text)) throw new Error(`openai deprecations entry ${parsedModels[0].id} has no valid shutdown date`)
+        const { shutdown, date_precision } = openAIShutdownDate(shutdownCell.text, parsedModels[0].id)
+        if (headers.status >= 0) {
+          const status = row.cells[headers.status]?.text.trim() ?? ''
+          if (!openAIStatusAccepted(status, shutdown, today)) {
+            throw new Error(`openai deprecations entry ${parsedModels[0].id} has an unrecognised status for shutdown ${shutdown} on ${today}: ${status || '(empty)'}`)
+          }
         }
-      }
-      if (shutdown < announced) {
-        throw new Error(`openai deprecations entry ${parsedModels[0].id} has shutdown before announcement`)
-      }
+        if (shutdown < announced) {
+          throw new Error(`openai deprecations entry ${parsedModels[0].id} has shutdown before announcement`)
+        }
 
-      const replacementCell = row.cells[headers.replacement]
-      for (const parsedModel of parsedModels) {
-        const item = { id: parsedModel.id, announced, shutdown, source: sourceUrl }
-        if (date_precision) item.date_precision = date_precision
-        if (parsedModel.aliases.length) item.aliases = parsedModel.aliases
-        if (replacementCell) Object.assign(item, openAIReplacement(replacementCell.html))
-        records.push(item)
+        const replacementCell = row.cells[headers.replacement]
+        for (const parsedModel of parsedModels) {
+          const item = { id: parsedModel.id, announced, shutdown, source: sourceUrl }
+          if (date_precision) item.date_precision = date_precision
+          if (parsedModel.aliases.length) item.aliases = parsedModel.aliases
+          if (replacementCell) Object.assign(item, openAIReplacement(replacementCell.html))
+          records.push(item)
+        }
+      } catch (error) {
+        errors.push(error)
       }
     }
+  }
+
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) {
+    throw new Error(`openai deprecations table failed for ${errors.length} rows:\n${errors.map(error => `  - ${error.message}`).join('\n')}`)
   }
 
   if (!recognisedTables) {
