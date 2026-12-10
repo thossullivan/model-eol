@@ -77,6 +77,12 @@ catch people out:
   committed feeds should accept exit code 0 or 3.
 - **Tests don't use the network.** Parsers are tested against recorded pages,
   and fetch functions take an injectable `fetchImpl`.
+- **Keep the suite lean.** `npm test` runs all suites in parallel via
+  `scripts/run-tests.mjs` (`--serial` or `--jobs <n>` overrides concurrency).
+  When a provider permanently retires an old page layout, remove the obsolete
+  parser branch and its tests rather than keeping both indefinitely. Keep
+  source-text `readFileSync` checks on workflows and docs scoped to security
+  invariants and machine-rewritten markers, not prose formatting.
 
 ### Docs that tests check
 
