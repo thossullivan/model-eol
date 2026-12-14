@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "openai",
-  "generated": "2026-12-10T16:07:06.104Z",
+  "generated": "2026-12-14T17:42:23.162Z",
   "source": "https://developers.openai.com/api/docs/deprecations",
   "note": "Community-maintained seed dataset, compiled 2026-07-25 from the provider's deprecations page. Verify against the source before acting; this file demonstrates the format.",
   "models": [
@@ -1275,7 +1275,11 @@
       ]
     },
     {
-      "id": "gpt-4o"
+      "id": "gpt-4o",
+      "announced": "2026-10-14",
+      "shutdown": "2027-01-14",
+      "source": "https://developers.openai.com/api/docs/deprecations",
+      "replacement": "gpt-6-luna"
     },
     {
       "id": "gpt-4o-mini-2024-07-18",
@@ -1293,7 +1297,11 @@
       "replacement": "gpt-6-luna"
     },
     {
-      "id": "gpt-4o-mini"
+      "id": "gpt-4o-mini",
+      "announced": "2026-10-14",
+      "shutdown": "2027-01-14",
+      "source": "https://developers.openai.com/api/docs/deprecations",
+      "replacement": "gpt-6-luna"
     },
     {
       "id": "gpt-4o-2024-08-06",
@@ -1385,7 +1393,11 @@
       "replacement": "gpt-6-luna"
     },
     {
-      "id": "gpt-4.1"
+      "id": "gpt-4.1",
+      "announced": "2026-10-14",
+      "shutdown": "2027-01-14",
+      "source": "https://developers.openai.com/api/docs/deprecations",
+      "replacement": "gpt-6-luna"
     },
     {
       "id": "gpt-4.1-mini-2025-04-14",
@@ -1403,7 +1415,11 @@
       "replacement": "gpt-6-luna"
     },
     {
-      "id": "gpt-4.1-mini"
+      "id": "gpt-4.1-mini",
+      "announced": "2026-10-14",
+      "shutdown": "2027-01-14",
+      "source": "https://developers.openai.com/api/docs/deprecations",
+      "replacement": "gpt-6-luna"
     },
     {
       "id": "gpt-4o-transcribe-diarize",
@@ -1785,9 +1801,9 @@
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
       ],
+      "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2026-12-01",
       "shutdown": "2027-06-01",
-      "source": "https://developers.openai.com/api/docs/deprecations",
       "replacement": "gpt-realtime-2.1"
     },
     {
@@ -1892,9 +1908,9 @@
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
       ],
+      "source": "https://developers.openai.com/api/docs/deprecations",
       "announced": "2026-12-01",
       "shutdown": "2027-06-01",
-      "source": "https://developers.openai.com/api/docs/deprecations",
       "replacement": "gpt-live-1.1"
     },
     {
@@ -2022,6 +2038,18 @@
     },
     {
       "id": "gpt-live-1.1"
+    },
+    {
+      "id": "gpt-6.1-terra-healthcare"
+    },
+    {
+      "id": "gpt-6-luna-healthcare"
+    },
+    {
+      "id": "gpt-6.3-astra-healthcare"
+    },
+    {
+      "id": "gpt-6.3-astra"
     }
   ]
 }
