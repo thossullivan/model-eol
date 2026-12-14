@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "google",
-  "generated": "2026-12-10T16:07:09.632Z",
+  "generated": "2026-12-14T17:42:27.394Z",
   "source": "https://aistudio.google.com/docs/deprecations",
   "models": [
     {
@@ -11,7 +11,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2027-01-28",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -23,7 +23,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-07-21",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -35,7 +35,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-05-19",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "replacement": "gemini-3.6-flash",
@@ -49,7 +49,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-05-28",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "replacement": "gemini-nano-banana-3"
@@ -62,7 +62,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-05-28",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -74,7 +74,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-05-07",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2027-05-07",
@@ -126,7 +126,7 @@
           "via": "vertex-ai",
           "shutdown": "2026-10-20",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-12-01",
@@ -163,7 +163,7 @@
           "via": "vertex-ai",
           "shutdown": "2026-10-20",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-12-01",
@@ -179,7 +179,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-03-15",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2027-03-15",
@@ -194,7 +194,7 @@
           "via": "vertex-ai",
           "shutdown": "2026-10-20",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -233,7 +233,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-01",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-06-01",
@@ -254,7 +254,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-01",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-06-01",
@@ -351,7 +351,7 @@
       "distributions": [
         {
           "via": "vertex-ai",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -363,7 +363,7 @@
           "via": "vertex-ai",
           "shutdown": "2028-05-20",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2028-05-14",
@@ -378,7 +378,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-04-01",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-01-14",
@@ -427,7 +427,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-30",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-08-17",
@@ -441,7 +441,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-30",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-08-17",
@@ -462,7 +462,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-30",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2025-11-10",
@@ -490,7 +490,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-30",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-06-30",
@@ -505,7 +505,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-30",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-06-30",
@@ -520,7 +520,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2026-06-30",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "shutdown": "2026-06-30",
@@ -605,7 +605,7 @@
         {
           "via": "vertex-ai",
           "shutdown": "2027-01-28",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "replacement": "gemini-3.8-flash",
@@ -639,7 +639,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-06-28",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "source": "https://aistudio.google.com/docs/deprecations"
@@ -712,19 +712,21 @@
     },
     {
       "id": "gemini-3.5-transcribe-live",
-      "source": "https://aistudio.google.com/docs/deprecations"
+      "source": "https://aistudio.google.com/docs/deprecations",
+      "replacement": "gemini-transcribe-live-1"
     },
     {
       "id": "gemini-3.5-transcribe",
-      "source": "https://aistudio.google.com/docs/deprecations"
+      "source": "https://aistudio.google.com/docs/deprecations",
+      "replacement": "gemini-transcribe-1"
     },
     {
       "id": "gemini-omni-1.1-flash",
       "source": "https://aistudio.google.com/docs/deprecations",
-      "shutdown": "2026-12-03",
+      "shutdown": "2026-12-10",
       "date_precision": "earliest",
       "replacement": "gemini-omni-1.2-flash",
-      "replacement_note": "Effective December 3, 2026, the endpoint is automatically routing API requests to gemini-omni-1.2-flash"
+      "replacement_note": "gemini-omni-1.1-flash is no longer available in Google AI Studio. Effective December 10, 2026, API requests to gemini-omni-1.1-flash route to gemini-omni-1.2-flash."
     },
     {
       "id": "gemini-3.8-flash",
@@ -734,7 +736,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-09-02",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -758,7 +760,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-09-25",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "replacement": "gemini-4-live"
@@ -789,7 +791,7 @@
       "distributions": [
         {
           "via": "vertex-ai",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -800,7 +802,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-10-13",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
       "source": "https://aistudio.google.com/docs/deprecations",
@@ -818,7 +820,7 @@
       "distributions": [
         {
           "via": "vertex-ai",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -828,7 +830,7 @@
       "distributions": [
         {
           "via": "vertex-ai",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -847,7 +849,7 @@
           "via": "vertex-ai",
           "shutdown": "2027-11-05",
           "date_precision": "earliest",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -861,7 +863,7 @@
       "distributions": [
         {
           "via": "vertex-ai",
-          "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions"
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ]
     },
@@ -875,17 +877,33 @@
     },
     {
       "id": "gemini-4-live-translate",
-      "source": "https://aistudio.google.com/docs/deprecations"
+      "source": "https://aistudio.google.com/docs/deprecations",
+      "distributions": [
+        {
+          "via": "vertex-ai",
+          "shutdown": "2027-12-02",
+          "date_precision": "earliest",
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
+        }
+      ]
     },
     {
       "id": "gemini-nano-banana-3",
+      "source": "https://aistudio.google.com/docs/deprecations",
+      "distributions": [
+        {
+          "via": "vertex-ai",
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
+        }
+      ]
+    },
+    {
+      "id": "gemini-transcribe-1",
       "source": "https://aistudio.google.com/docs/deprecations"
     },
     {
-      "id": "gemini-transcribe-1"
-    },
-    {
-      "id": "gemini-transcribe-live-1"
+      "id": "gemini-transcribe-live-1",
+      "source": "https://aistudio.google.com/docs/deprecations"
     }
   ]
 }
