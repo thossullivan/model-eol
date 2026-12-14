@@ -366,6 +366,7 @@ const RAW_TAG_ATTRIBUTE = String.raw`\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>
 const RAW_TAG = new RegExp(String.raw`^(?:<([A-Za-z][A-Za-z0-9-]*)((?:${RAW_TAG_ATTRIBUTE})*)\s*\/?>|<\/([A-Za-z][A-Za-z0-9-]*)\s*>)`)
 const PHRASING_TAGS = new Set(['abbr', 'b', 'bdi', 'cite', 'dfn', 'em', 'i', 'ins', 'kbd', 'mark', 'samp', 'small', 'span', 'strong', 'time', 'u', 'var'])
 const STRIKE_TAGS = new Set(['del', 's', 'strike'])
+const EMPTY_BOOKMARK_ANCHOR = /^<a\s+(?:id|name)\s*=\s*(?:"[A-Za-z0-9_.:-]+"|'[A-Za-z0-9_.:-]+')\s*><\/a>/i
 
 function inlineTokens(source, from = 0, stopAtBracket = false) {
   const tokens = []
@@ -404,6 +405,9 @@ function inlineTokens(source, from = 0, stopAtBracket = false) {
       flush()
       tokens.push({ kind: 'br' })
       index += source.slice(index).match(/^<br\s*\/?>/i)[0].length
+    } else if (EMPTY_BOOKMARK_ANCHOR.test(source.slice(index))) {
+      flush()
+      index += source.slice(index).match(EMPTY_BOOKMARK_ANCHOR)[0].length
     } else if (tag) {
       const name = (tag[1] ?? tag[3]).toLowerCase()
       if (STRIKE_TAGS.has(name)) throw new Error(`struck-through text in Markdown is refused: ${source.trim()}`)

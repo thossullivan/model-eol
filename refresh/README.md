@@ -846,9 +846,9 @@ for the request this check sends. Fixture runs never read the API.
 ## Vertex AI
 
 The refresh reads the Markdown copy of the
-[Vertex AI model versions page](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions),
+[Vertex AI model versions page](https://docs.cloud.google.com/gemini/platform/models/model-versions),
 fetched from `sourceFetchUrl`
-(`https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions.md.txt`,
+(`https://docs.cloud.google.com/gemini/platform/models/model-versions.md.txt`,
 which the page advertises as its `text/markdown` alternate). Records and the
 feed cite the human page (`sourceUrl`). It expects tables with a Model ID column
 and a retirement date column, and runs only with `--distributor vertex-ai`.

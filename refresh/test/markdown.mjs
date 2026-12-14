@@ -288,6 +288,14 @@ test('S5 and S6 through the shared reader: Azure and Vertex see precision wordin
   }
 })
 
+test('empty bookmark anchors (<a id="..."></a> and <a name="..."></a>) are dropped outside code spans while non-empty or other attributes stay escaped', () => {
+  strictAssert.equal(markdownCellHtml('<a id="2026-06-03-agent-builder"></a>Agent Builder'), 'Agent Builder')
+  strictAssert.equal(markdownCellHtml("<a name='sec-1'></a>`gpt-5`"), '<code>gpt-5</code>')
+  strictAssert.equal(markdownCellHtml('`<a id="x"></a>`'), '<code>&lt;a id=&quot;x&quot;&gt;&lt;/a&gt;</code>')
+  strictAssert.equal(markdownCellHtml('<a id="x">hidden</a>'), '&lt;a id=&quot;x&quot;&gt;hidden&lt;/a&gt;')
+  strictAssert.equal(markdownCellHtml('<a href="/x"></a>'), '&lt;a href=&quot;/x&quot;&gt;&lt;/a&gt;')
+})
+
 if (failures) {
   console.error(`\n${failures} failure(s)`)
   process.exit(1)
