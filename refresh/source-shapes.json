@@ -46,13 +46,14 @@
       "url": "https://developers.openai.com/api/docs/deprecations.md",
       "tables": [
         "date | update [2 cols]",
+        "endpoint | what changes [2 cols]",
         "shutdown date | affected feature or endpoint | status | recommended replacement | notice date [5 cols]",
         "shutdown date | affected model or feature | listed replacement | notice date [4 cols]",
         "shutdown date | affected model | status | recommended replacement | notice date [5 cols]"
       ]
     },
     "vertex-ai": {
-      "url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions.md.txt",
+      "url": "https://docs.cloud.google.com/gemini/platform/models/model-versions.md.txt",
       "tables": [
         "model id | release date | retirement date | recommended upgrade [4 cols]",
         "model id | release date | retirement date | replacement model id [4 cols]"

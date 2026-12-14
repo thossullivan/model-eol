@@ -28,7 +28,7 @@ Distributor dates are added to the publisher feeds as `distributions` entries:
   calls the Bedrock `ListFoundationModels` API in 17 Regions and lists every
   model and Region where its lifecycle state or dates disagree with the page
   under "Source conflicts". The pages stay the source of every Bedrock date.
-- **Vertex AI**: the [model versions page](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions),
+- **Vertex AI**: the [model versions page](https://docs.cloud.google.com/gemini/platform/models/model-versions),
   read from its Markdown copy (`model-versions.md.txt`). The feed cites the page
   itself.
 - **Azure AI Foundry**: the [model retirement schedule](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule),
