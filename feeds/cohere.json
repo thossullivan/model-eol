@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "cohere",
-  "generated": "2026-12-07T17:17:49.994Z",
+  "generated": "2026-12-21T15:33:43.301Z",
   "source": "https://docs.cohere.com/docs/deprecations",
   "models": [
     {
@@ -222,7 +222,11 @@
       "id": "north-small-translate-1.0"
     },
     {
-      "id": "parse-v5.0"
+      "id": "parse-v5.0",
+      "announced": "2026-12-16",
+      "shutdown": "2027-02-15",
+      "source": "https://docs.cohere.com/docs/deprecations",
+      "replacement": "parse-v5.1"
     },
     {
       "id": "rerank-english-v3.0"
@@ -286,6 +290,9 @@
     },
     {
       "id": "cohere-transcribe-2.0-nano"
+    },
+    {
+      "id": "parse-v5.1"
     }
   ]
 }
