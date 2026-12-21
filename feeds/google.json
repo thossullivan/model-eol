@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "google",
-  "generated": "2026-12-14T17:42:27.394Z",
+  "generated": "2026-12-21T15:33:42.340Z",
   "source": "https://aistudio.google.com/docs/deprecations",
   "models": [
     {
@@ -299,14 +299,14 @@
     {
       "id": "gemini-3.1-flash-live-preview",
       "source": "https://aistudio.google.com/docs/deprecations",
-      "replacement": "gemini-4-live"
+      "replacement": "gemini-live-1"
     },
     {
       "id": "gemini-2.5-flash-native-audio-preview-12-2025",
       "source": "https://aistudio.google.com/docs/deprecations",
       "shutdown": "2027-03-31",
       "date_precision": "earliest",
-      "replacement": "gemini-4-live"
+      "replacement": "gemini-live-1"
     },
     {
       "id": "gemini-live-2.5-flash-preview",
@@ -318,7 +318,7 @@
     {
       "id": "gemini-3.1-flash-tts-preview",
       "source": "https://aistudio.google.com/docs/deprecations",
-      "shutdown": "2026-12-18",
+      "shutdown": "2027-01-30",
       "date_precision": "earliest",
       "replacement_options": [
         "gemini-3.8-flash-tts",
@@ -328,7 +328,7 @@
     {
       "id": "gemini-2.5-flash-preview-tts",
       "source": "https://aistudio.google.com/docs/deprecations",
-      "shutdown": "2026-12-18",
+      "shutdown": "2027-01-30",
       "date_precision": "earliest",
       "replacement_options": [
         "gemini-3.8-flash-tts",
@@ -338,7 +338,7 @@
     {
       "id": "gemini-2.5-pro-preview-tts",
       "source": "https://aistudio.google.com/docs/deprecations",
-      "shutdown": "2026-12-18",
+      "shutdown": "2027-01-30",
       "date_precision": "earliest",
       "replacement_options": [
         "gemini-3.8-flash-tts",
@@ -579,10 +579,11 @@
       "date_precision": "earliest",
       "replacement_options": [
         "BidiGenerateMusic",
+        "lyria-4",
         "lyria-3.5",
         "lyria-3-clip-preview"
       ],
-      "replacement_note": "None (lyria-realtime-exp and the Live Music API BidiGenerateMusic endpoint will shut down on December 15, 2026, with no automatic rerouting. For non-real-time music generation, see lyria-3.5 and lyria-3-clip-preview.)"
+      "replacement_note": "None (lyria-realtime-exp and the Live Music API BidiGenerateMusic endpoint were shut down on December 15, 2026, with no automatic rerouting. For non-real-time music generation, see lyria-4, lyria-3.5, and lyria-3-clip-preview.)"
     },
     {
       "id": "gemini-robotics-er-1.6-preview",
@@ -763,12 +764,12 @@
           "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
         }
       ],
-      "replacement": "gemini-4-live"
+      "replacement": "gemini-live-1"
     },
     {
       "id": "gemini-3.8-live-extended-thinking",
       "source": "https://aistudio.google.com/docs/deprecations",
-      "replacement": "gemini-4-live"
+      "replacement": "gemini-live-1"
     },
     {
       "id": "antigravity-preview-09-2026",
@@ -812,7 +813,7 @@
         "gemini-4-carbon",
         "gemini-4-neon"
       ],
-      "replacement_note": "gemini-4-argon is deprecated. Effective December 15, 2026, API requests will automatically route to gemini-4-carbon. Consider gemini-4-neon for faster responses."
+      "replacement_note": "gemini-4-argon is deprecated and is no longer available in Google AI Studio. Effective December 15, 2026, API requests to gemini-4-argon from existing projects automatically route to gemini-4-carbon. New projects cannot call gemini-4-argon. Use gemini-4-neon for faster responses."
     },
     {
       "id": "gemini-4-hydrogen",
@@ -904,6 +905,29 @@
     {
       "id": "gemini-transcribe-live-1",
       "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-helium",
+      "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-live-1",
+      "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-live-duplex-1",
+      "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "lyria-4",
+      "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-decision-2",
+      "source": "https://aistudio.google.com/docs/deprecations"
+    },
+    {
+      "id": "gemini-4-helium"
     }
   ]
 }
