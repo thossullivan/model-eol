@@ -502,22 +502,27 @@ fetched from `https://aistudio.google.com/docs/deprecations.md` because the
 page itself is a JavaScript app with no tables in its HTML. Records and the
 feed cite the human page as `source`. The page has no announcement dates.
 
-- The page is Markdoc. Each `{% table %}` block has a header row, then rows
-  separated by `---`, with one `* ` list item per cell. A cell may be empty and
-  may continue on more deeply indented lines. Headings keep their
-  `{% id="..." %}` as an anchor id. Markdoc tags elsewhere are removed and the
-  text around them is read as prose. Matched emphasis markers and backslash
-  escapes are removed from prose and cells; an unmatched `*` or `_` stays as
-  text, and strikethrough stops the run.
+- The page uses Markdown with HTML `<table>` blocks (or legacy Markdoc
+  `{% table %}` blocks). Headings keep their `{#id}` or `{% id="..." %}`
+  attribute as an anchor id. HTML tables must have one header row of `<th>`
+  cells (in `<thead>` or as the first row), optional `<tbody>` rows (whose
+  cells may use `<th>` or `<td>`), no `colspan` or `rowspan`, no nested tables,
+  and no raw HTML tags or stray text inside cells; cell text is read as
+  Markdown. In Markdoc tables, each `{% table %}` block has a header row, then
+  rows separated by `---`, with one `* ` list item per cell. Markdoc tags
+  elsewhere are removed and the text around them is read as prose. Matched
+  emphasis markers and backslash escapes are removed from prose and cells; an
+  unmatched `*` or `_` stays as text, and strikethrough stops the run.
 - The header must be exactly Model (or Agent), Release date, Shutdown date,
   Recommended replacement. Any other layout stops the run, as do a row whose
   cell count differs from the header, a model cell that is not exactly one
-  code span (optionally inside a link) or one bare ID that passes the grammar
-  and carries no emphasis markup,
+  code span (optionally inside a link, and optionally followed by an API
+  version qualifier such as `` (`v1beta`) ``) or one bare ID that passes the
+  grammar and carries no emphasis markup,
   a nested list, text outside a cell, a `---` indented deeper than the cells,
   an unbalanced code span, a Markdoc tag inside a cell, an unclosed table, a
   table with no rows, and a pipe table (with or without outer pipes, also
-  inside a blockquote) or HTML table.
+  inside a blockquote).
 - The model ID is that code span or bare ID. An ID that fails the grammar
   stops the run. The page supplies no aliases.
 - An empty, `N/A`, dash, or "No shutdown date (announced)" cell gives no
@@ -620,7 +625,13 @@ from `https://docs.cohere.com/docs/deprecations.md`. Records cite the page
 itself. It expects a `Deprecation History` heading whose subsections each start
 with a `YYYY-MM-DD:` date. A subsection holds an "Effective <date>, the
 following models will be retired:" list, a "Deprecated Models:" list, or tables
-headed Shutdown Date, Deprecated Model, and Recommended Replacement.
+headed Shutdown Date (or Deprecation Date, never both), Deprecated Model, an
+optional Deprecated Model Price after the model column, and Recommended
+Replacement. In table sections, prose paragraphs and list items outside tables
+may also cite the section's table model IDs, table replacement IDs, or "the
+`model` parameter" as long as every date in that block matches the section's
+announcement date or that model's shutdown date; any other code span or
+conflicting date stops the run.
 
 - The Markdown's ATX headings, paragraphs, bullet and numbered lists (nested
   by indentation), and pipe tables are rendered as HTML in page order and read
