@@ -673,6 +673,7 @@ const OPENAI_NON_MODEL_TOKEN = /^\/v\d+\/[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*$|^[A-Z]
 const OPENAI_NON_MODEL_PRODUCTS = new Set([
   'Agent Builder',
   'Evals API and dashboard, Datasets, prompt optimizer, and graders for eval workflows',
+  'Self-serve fine-tuning API and dashboard',
 ])
 const isOpenAINonModelToken = token => OPENAI_NON_MODEL_TOKEN.test(token) || OPENAI_NON_MODEL_PRODUCTS.has(token)
 
@@ -1294,7 +1295,7 @@ function googleCellHtml(markdown, where) {
   return parts.map((part, index) => index % 2 ? `<code>${escapeHtml(part)}</code>` : escapeHtml(googleInlineText(part))).join('')
 }
 
-const GOOGLE_MODEL_CELL = /^(?:`[^`]+`|\[`[^`]+`\]\([^()\s]*\))$/
+const GOOGLE_MODEL_CELL = /^(?:`[^`]+`|\[`[^`]+`\]\([^()\s]*\))(?:\s+\(`v\d+(?:alpha|beta)?`\))?$/
 
 /** Split the lines inside one Markdoc table tag into rows of cell source text. */
 export function googleMarkdocRows(lines, where) {
@@ -1328,8 +1329,7 @@ export function googleMarkdocRows(lines, where) {
   return rows.map(row => row.map(parts => parts.map(part => part.trim()).join(' ').trim()))
 }
 
-function googleMarkdocTable(lines, where) {
-  const [header, ...body] = googleMarkdocRows(lines, where)
+function googleValidatedTable(header, body, where) {
   const labels = header.map(label => label.toLowerCase().replace(/\s+/g, ' '))
   const expected = GOOGLE_TABLE_HEADER.slice(1).map(label => label.toLowerCase())
   if (labels.length !== GOOGLE_TABLE_HEADER.length || !['model', 'agent'].includes(labels[0]) || labels.slice(1).join('|') !== expected.join('|')) {
@@ -1349,22 +1349,108 @@ function googleMarkdocTable(lines, where) {
   return `<table>${head}${body.map(row => `<tr>${row.map(text => `<td>${googleCellHtml(text, where)}</td>`).join('')}</tr>`).join('')}</table>`
 }
 
-/** Convert the Markdoc source of Google's deprecations page to headings, prose, and tables in HTML. */
+function googleMarkdocTable(lines, where) {
+  const [header, ...body] = googleMarkdocRows(lines, where)
+  return googleValidatedTable(header, body, where)
+}
+
+function googleHtmlTableRows(fragment, where, { allowTd = true, firstRowHeader = false } = {}) {
+  const rowPattern = /<tr(?=[\s>/])([^>]*)>([\s\S]*?)<\/tr\s*>/gi
+  const cellPattern = /<(th|td)(?=[\s>/])([^>]*)>([\s\S]*?)<\/\1\s*>/gi
+  const rows = []
+  if (fragment.replace(rowPattern, '').trim()) {
+    throw new Error(`google deprecations table ${where} has unexpected markup outside table rows`)
+  }
+  for (const row of fragment.matchAll(rowPattern)) {
+    const inner = row[2]
+    if (inner.replace(cellPattern, '').trim()) {
+      throw new Error(`google deprecations table ${where} has unexpected markup outside table cells`)
+    }
+    const cells = []
+    const requireTh = !allowTd || (firstRowHeader && !rows.length)
+    for (const cell of inner.matchAll(cellPattern)) {
+      const kind = cell[1].toLowerCase()
+      if (requireTh && kind !== 'th') throw new Error(`google deprecations table ${where} has a non-header cell in its header row`)
+      if (/\b(?:col|row)span\b/i.test(cell[2])) throw new Error(`google deprecations table ${where} uses colspan or rowspan`)
+      const text = cell[3].trim().split('\n').map(part => part.trim()).filter(Boolean).join(' ')
+      if (/<\/?[a-z]/i.test(text)) throw new Error(`google deprecations table ${where} has raw HTML in a cell: ${text}`)
+      cells.push(text)
+    }
+    if (!cells.length) throw new Error(`google deprecations table ${where} has an empty row`)
+    rows.push(cells)
+  }
+  return rows
+}
+
+function googleHtmlTable(lines, where) {
+  const raw = lines.join('\n').trim()
+  const match = raw.match(/^<table(?=[\s>/])([^>]*)>([\s\S]*)<\/table\s*>$/i)
+  if (!match) throw new Error(`google deprecations table ${where} has a malformed table tag: ${raw.slice(0, 80)}`)
+  const inner = match[2]
+  if (/<\/?table(?=[\s>/])/i.test(inner)) throw new Error(`google deprecations table ${where} has a nested or malformed table tag`)
+  if (/\b(?:col|row)span\b/i.test(inner)) throw new Error(`google deprecations table ${where} uses colspan or rowspan`)
+  const theadMatches = [...inner.matchAll(/<thead(?=[\s>/])[^>]*>([\s\S]*?)<\/thead\s*>/gi)]
+  const tbodyMatches = [...inner.matchAll(/<tbody(?=[\s>/])[^>]*>([\s\S]*?)<\/tbody\s*>/gi)]
+  if (theadMatches.length > 1 || tbodyMatches.length > 1) {
+    throw new Error(`google deprecations table ${where} has multiple thead or tbody sections`)
+  }
+  let remainder = inner
+  if (theadMatches.length) remainder = remainder.replace(theadMatches[0][0], '')
+  if (tbodyMatches.length) remainder = remainder.replace(tbodyMatches[0][0], '')
+  if (/<\/?t(?:head|body|foot)(?=[\s>/])/i.test(remainder)) {
+    throw new Error(`google deprecations table ${where} has malformed or unsupported table sections`)
+  }
+  let header
+  let body
+  if (theadMatches.length) {
+    const headRows = googleHtmlTableRows(theadMatches[0][1], where, { allowTd: false })
+    if (headRows.length !== 1) throw new Error(`google deprecations table ${where} must have one header row`)
+    header = headRows[0]
+    if (tbodyMatches.length) {
+      if (remainder.trim()) throw new Error(`google deprecations table ${where} has unexpected markup outside thead and tbody`)
+      body = googleHtmlTableRows(tbodyMatches[0][1], where)
+    } else {
+      body = googleHtmlTableRows(remainder, where)
+    }
+  } else {
+    if (tbodyMatches.length && remainder.trim()) throw new Error(`google deprecations table ${where} has unexpected markup outside tbody`)
+    const allRows = googleHtmlTableRows(tbodyMatches.length ? tbodyMatches[0][1] : remainder, where, { firstRowHeader: true })
+    if (!allRows.length) throw new Error(`google deprecations table ${where} has no rows`)
+    ;[header, ...body] = allRows
+  }
+  return googleValidatedTable(header, body, where)
+}
+
+/** Convert the Markdown source of Google's deprecations page to headings, prose, and tables in HTML. */
 export function googleMarkdownToHtml(markdown) {
   const output = []
   let where = 'before the first heading'
   let table
+  let htmlTable
   for (const line of stripFencedCodeBlocks(stripComments(markdown)).split('\n')) {
     const trimmed = line.trim()
     const tableTag = /\{%\s*\/?\s*table\b/.test(trimmed)
+    const htmlTableOpen = /<table(?=[\s>/])/i.test(trimmed)
+    const htmlTableClose = /<\/table\s*>/i.test(trimmed)
     if (table) {
       if (trimmed === '{% /table %}') {
         output.push(googleMarkdocTable(table, where))
         table = undefined
-      } else if (tableTag) {
+      } else if (tableTag || htmlTableOpen || htmlTableClose) {
         throw new Error(`google deprecations table ${where} has a nested or malformed table tag: ${trimmed}`)
       } else {
         table.push(line)
+      }
+      continue
+    }
+    if (htmlTable) {
+      if (htmlTableOpen || tableTag) {
+        throw new Error(`google deprecations table ${where} has a nested or malformed table tag: ${trimmed}`)
+      }
+      htmlTable.push(line)
+      if (htmlTableClose) {
+        output.push(googleHtmlTable(htmlTable, where))
+        htmlTable = undefined
       }
       continue
     }
@@ -1372,18 +1458,34 @@ export function googleMarkdownToHtml(markdown) {
       table = []
       continue
     }
+    if (htmlTableOpen) {
+      if (!/^<table(?=[\s>/])/i.test(trimmed)) {
+        throw new Error(`google deprecations table ${where} has a malformed table tag: ${trimmed}`)
+      }
+      htmlTable = [trimmed]
+      if (htmlTableClose) {
+        output.push(googleHtmlTable(htmlTable, where))
+        htmlTable = undefined
+      }
+      continue
+    }
+    if (htmlTableClose) {
+      throw new Error(`google deprecations table ${where} has an unmatched closing table tag: ${trimmed}`)
+    }
     const unquoted = trimmed.replace(/^(?:>\s*)+/, '')
     const pipeTable = /^\|.*\|$/.test(unquoted) || /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?$/.test(unquoted)
-    if (tableTag || pipeTable || /<table\b/i.test(trimmed)) {
+    if (tableTag || pipeTable) {
       throw new Error(`google deprecations page has an unsupported table ${where}: ${trimmed}`)
     }
     const heading = line.match(/^(#{1,6})\s+(.*)$/)
     if (heading) {
-      const attrs = heading[2].match(/\s*\{%([^%]*)%\}\s*$/)
-      const raw = (attrs ? heading[2].slice(0, attrs.index) : heading[2]).trim()
+      const markdocAttrs = heading[2].match(/\s*\{%([^%]*)%\}\s*$/)
+      const hashAttrs = markdocAttrs ? null : heading[2].match(/\s*\{#([A-Za-z0-9_.:-]+)\}\s*$/)
+      const raw = (markdocAttrs ? heading[2].slice(0, markdocAttrs.index) : hashAttrs ? heading[2].slice(0, hashAttrs.index) : heading[2]).trim()
       if (raw.includes('{%')) throw new Error(`google deprecations heading has an unrecognised Markdoc tag: ${heading[2]}`)
+      if (raw.includes('{#')) throw new Error(`google deprecations heading has an unrecognised anchor tag: ${heading[2]}`)
       const text = googleInlineText(raw).trim()
-      const id = attrs?.[1].match(/\bid\s*=\s*"([^"]*)"/)?.[1]
+      const id = markdocAttrs ? markdocAttrs[1].match(/\bid\s*=\s*"([^"]*)"/)?.[1] : hashAttrs?.[1]
       const level = heading[1].length
       output.push(`<h${level}${id === undefined ? '' : ` id="${escapeHtml(id)}"`}>${escapeHtml(text)}</h${level}>`)
       where = `under "${text}"`
@@ -1392,7 +1494,7 @@ export function googleMarkdownToHtml(markdown) {
     const prose = googleInlineText(trimmed.replace(/\{%[^%]*%\}/g, ' ')).trim()
     if (prose) output.push(`<p>${escapeHtml(prose)}</p>`)
   }
-  if (table) throw new Error(`google deprecations table ${where} is not closed`)
+  if (table || htmlTable) throw new Error(`google deprecations table ${where} is not closed`)
   return output.join('\n')
 }
 
@@ -1789,17 +1891,74 @@ function cohereSingleCode(item) {
 function cohereHeaderIndexes(rows) {
   const row = rows[0]
   const labels = row?.cells.map(cell => cell.text.trim().toLowerCase()) ?? []
-  const required = { date: 'shutdown date', model: 'deprecated model', recommended: 'recommended replacement' }
-  const allowed = [...Object.values(required), 'deprecated model price']
+  const dateLabels = labels.filter(label => label === 'shutdown date' || label === 'deprecation date')
+  const allowed = ['shutdown date', 'deprecation date', 'deprecated model', 'deprecated model price', 'recommended replacement']
+  const model = labels.indexOf('deprecated model')
+  const recommended = labels.indexOf('recommended replacement')
   const price = labels.indexOf('deprecated model price')
-  // A price column must follow its model column.
+  // A price column must follow its model column, and only one date column is allowed.
   if (!labels.length || row.cells.some(cell => cell.kind !== 'th') ||
     labels.some(label => !allowed.includes(label)) || new Set(labels).size !== labels.length ||
-    Object.values(required).some(label => !labels.includes(label)) ||
-    (price >= 0 && price < labels.indexOf(required.model))) {
+    dateLabels.length !== 1 || model < 0 || recommended < 0 ||
+    (price >= 0 && price < model)) {
     throw new Error(`unrecognised or ambiguous model table header: ${row?.cells.map(cell => cell.text).join(' | ') || '(missing)'}`)
   }
-  return { row: 0, ...Object.fromEntries(Object.entries(required).map(([key, label]) => [key, labels.indexOf(label)])) }
+  return { row: 0, date: labels.indexOf(dateLabels[0]), model, recommended }
+}
+
+function cohereTableProseCodeCount(body, announced, records) {
+  const modelShutdowns = new Map()
+  const replacementShutdowns = new Map()
+  for (const record of records) {
+    const dates = modelShutdowns.get(record.id) ?? new Set()
+    if (record.shutdown) dates.add(record.shutdown)
+    modelShutdowns.set(record.id, dates)
+    for (const target of [record.replacement, ...(record.replacement_options ?? [])].filter(Boolean)) {
+      const targetDates = replacementShutdowns.get(target) ?? new Set()
+      if (record.shutdown) targetDates.add(record.shutdown)
+      replacementShutdowns.set(target, targetDates)
+    }
+  }
+  const proseHtml = body.replace(/<table\b[^>]*>[\s\S]*?<\/table\s*>/gi, ' ')
+  const leafListItem = /<li\b[^>]*>((?:(?!<li\b)[\s\S])*?)<\/li\s*>/gi
+  const listBlocks = [...proseHtml.matchAll(leafListItem)].map(match => match[1])
+  const outsideLists = proseHtml.replace(leafListItem, ' ')
+  const blocks = [
+    ...listBlocks,
+    ...[...outsideLists.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi)].map(match => match[1]),
+  ]
+  let count = 0
+  for (const block of blocks) {
+    const codes = codeText(block)
+    if (!codes.length) continue
+    const paramUses = (block.match(/\bthe\s+<code\b[^>]*>\s*model\s*<\/code>\s+parameter\b/gi) ?? []).length
+    let paramCount = 0
+    const referencedModels = []
+    const referencedReplacements = []
+    let valid = true
+    for (const code of codes) {
+      if (modelShutdowns.has(code)) referencedModels.push(code)
+      else if (replacementShutdowns.has(code)) referencedReplacements.push(code)
+      else if (code === 'model' && paramCount < paramUses) paramCount++
+      else {
+        valid = false
+        break
+      }
+    }
+    if (!valid) continue
+    const dates = dateCandidates(plainText(block)).map(candidate => candidate.date)
+    const allowedDates = new Set([announced])
+    const dateSets = referencedModels.length
+      ? referencedModels.map(id => modelShutdowns.get(id))
+      : referencedReplacements.map(id => replacementShutdowns.get(id))
+    if (dateSets.length) {
+      const shared = [...dateSets[0]].filter(date => dateSets.every(set => set.has(date)))
+      for (const date of shared) allowedDates.add(date)
+    }
+    if (dates.some(date => !allowedDates.has(date))) continue
+    count += codes.length
+  }
+  return count
 }
 
 function cohereReplacementFields(fragment) {
@@ -1915,6 +2074,7 @@ function cohereSectionRecords(body, announced, sourceUrl) {
         }
       }
     }
+    accountedCodes += cohereTableProseCodeCount(body, announced, records)
     if (codeText(body).length !== accountedCodes) throw new Error('unrecognised code ids outside model and replacement cells')
     return records
   }

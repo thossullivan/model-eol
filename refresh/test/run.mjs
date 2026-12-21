@@ -615,6 +615,38 @@ reviewTest('Review F3: Cohere accepts trimmed case-insensitive labels and an opt
   const table = cohereReviewTable([' shutdown date ', 'DEPRECATED MODEL', ' deprecated model PRICE ', 'Recommended Replacement'], ['2026-10-01', '<code>command-r-03-2024</code>', '1.00', '<code>command-a-03-2025</code>'])
   strictAssert.equal(parseCohereDeprecations(coherePage(cohereReviewSection(table)))[0].id, 'command-r-03-2024')
 })
+reviewTest('Cohere accepts Deprecation Date tables and matching prose references (Parse 5.0) while refusing ambiguous headers or extra prose ids/dates', () => {
+  const parseSectionHtml = `<h3>2026-12-16: Parse 5.0</h3>
+<p>On December 16, 2026, we announced Parse 5.1. To upgrade, change the <code>model</code> parameter to <code>parse-v5.1</code>.</p>
+<table><thead><tr><th>Deprecation Date</th><th>Deprecated Model</th><th>Deprecated Model Price</th><th>Recommended Replacement</th></tr></thead><tbody><tr><td>February 15, 2027</td><td><code>parse-v5.0</code></td><td>$1.50 / 1K pages</td><td><code>parse-v5.1</code></td></tr></tbody></table>
+<ul><li><strong>Cohere API</strong>: Requests to <code>parse-v5.0</code> return a deprecation notice starting December 16, 2026, until Parse 5.0 is deprecated on February 15, 2027.</li></ul>`
+  const parseSectionMd = `### 2026-12-16: Parse 5.0
+
+On December 16, 2026, we announced [Parse 5.1](/changelog/parse-v5-1). To upgrade, change the \`model\` parameter to \`parse-v5.1\`.
+
+| Deprecation Date | Deprecated Model | Deprecated Model Price | Recommended Replacement |
+| --- | --- | --- | --- |
+| February 15, 2027 | \`parse-v5.0\` | \\$1.50 / 1K pages | \`parse-v5.1\` |
+
+* **Cohere API**: Requests to \`parse-v5.0\` return a deprecation notice starting December 16, 2026, until Parse
+  5.0 is deprecated on February 15, 2027.`
+  const expected = [{ id: 'parse-v5.0', announced: '2026-12-16', shutdown: '2027-02-15', source: PROVIDERS.cohere.deprecationsUrl, replacement: 'parse-v5.1' }]
+  strictAssert.deepEqual(parseCohereDeprecations(coherePage(parseSectionHtml)), expected)
+  strictAssert.deepEqual(parseCohereDeprecationsMarkdown(`# Deprecations\n\n## Deprecation History\n\n${parseSectionMd}\n# Best Practices\n`), expected)
+  const bothDateCols = cohereReviewTable(['Shutdown Date', 'Deprecation Date', 'Deprecated Model', 'Recommended Replacement'], ['2026-10-01', '2026-09-01', '<code>parse-v5.0</code>', '<code>parse-v5.1</code>'])
+  strictAssert.match(cohereRefusal(coherePage(cohereReviewSection(bothDateCols))), /header/i)
+  for (const [label, extra] of [
+    ['unlisted model id in prose', '<p>Also deprecating <code>parse-v4.0</code> on February 15, 2027.</p>'],
+    ['unlisted replacement id in prose', '<p>Or migrate to <code>parse-v5.2</code>.</p>'],
+    ['conflicting date in prose', '<p>Requests to <code>parse-v5.0</code> stop on March 1, 2027.</p>'],
+    ['bare model code outside parameter phrasing', '<p>Use <code>model</code> instead.</p>'],
+    ['nested list paragraph cannot double-count to hide an extra code id', '<ul><li><p>Requests to <code>parse-v5.0</code> stop February 15, 2027.</p></li></ul><p>Also <code>parse-v4.0</code>.</p>'],
+  ]) {
+    strictAssert.match(cohereRefusal(coherePage(`${parseSectionHtml}${extra}`)), /unrecognised code ids/, label)
+  }
+  const codeInPrice = parseSectionHtml.replace('$1.50 / 1K pages', '<code>parse-v5.0</code>')
+  strictAssert.match(cohereRefusal(coherePage(codeInPrice)), /unrecognised code ids/, 'code in price cell')
+})
 for (const [cell, note, options] of [
   ['<code>rerank-new</code> only after changing the request format', 'rerank-new only after changing the request format', ['rerank-new']],
   ['Do not use <code>rerank-new</code>; contact support', 'Do not use rerank-new ; contact support', ['rerank-new']],
@@ -5443,6 +5475,51 @@ reviewTest('Google Markdown: cells drop emphasis and process backslash escapes',
   const [record] = parseGoogleDeprecations(googleMarkdocPage(googleMarkdocTable([['gemini\\_a', 'January 1, 2026', '*May 7, 2027*', '_Use_ `gemini-next` **now**']]), ''))
   strictAssert.deepEqual(record, { id: 'gemini_a', source: PROVIDERS.google.deprecationsUrl, shutdown: '2027-05-07', replacement: 'gemini-next', replacement_note: 'Use gemini-next now' })
 })
+reviewTest('Google Markdown: HTML tables with Markdown cells, {#id} anchors, th body rows, and API version qualifiers', () => {
+  const htmlMd = [
+    '# Gemini deprecations',
+    '',
+    '> Note: The **shutdown dates listed in the table indicate the *earliest possible',
+    '> dates* on which a model might be retired**.',
+    '',
+    '## Gemini 4 models {#gemini-4-models}',
+    '',
+    '<table>',
+    '<thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead>',
+    '<tbody>',
+    '<tr><th>`gemini-helium`</th><th>December 18, 2026</th><th>No shutdown date announced</th><th></th></tr>',
+    '<tr><td>`gemini-live-duplex-1` (`v1beta`)</td><td>December 16, 2026</td><td>No shutdown date announced</td><td></td></tr>',
+    '<tr><td>[`gemini-4-argon`](/docs/models/gemini-4-argon)</td><td>October 13, 2026</td><td>December 15, 2026</td><td>`gemini-4-carbon` (`gemini-4-argon` routes to\n`gemini-4-carbon`.)</td></tr>',
+    '</tbody>',
+    '</table>',
+    '',
+    '## Archive {#retired-models}',
+    '',
+    '<table>',
+    '<thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead>',
+    '<tbody>',
+    '<tr><td>`gemini-old`</td><td>January 1, 2025</td><td>March 9, 2026</td><td>`gemini-4-carbon`</td></tr>',
+    '</tbody>',
+    '</table>',
+  ].join('\n')
+  const records = parseGoogleDeprecations(htmlMd)
+  strictAssert.deepEqual(records.map(record => record.id), ['gemini-helium', 'gemini-live-duplex-1', 'gemini-4-argon', 'gemini-old'])
+  strictAssert.equal(records.find(record => record.id === 'gemini-4-argon')?.date_precision, 'earliest')
+  strictAssert.equal(records.find(record => record.id === 'gemini-4-argon')?.replacement, 'gemini-4-carbon')
+  strictAssert.equal(records.find(record => record.id === 'gemini-old')?.date_precision, undefined)
+  for (const [label, bad] of [
+    ['colspan', '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><td colspan="2">`gemini-a`</td><td>May 7, 2027</td><td></td></tr></tbody></table>'],
+    ['nested table', '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><td><table><tr><td>x</td></tr></table></td><td>a</td><td>May 7, 2027</td><td></td></tr></tbody></table>'],
+    ['unclosed table', '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><td>`gemini-a`</td><td>a</td><td>May 7, 2027</td><td></td></tr></tbody>'],
+    ['unclosed td inside row', '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><td>`gemini-a`<td>a</td><td>May 7, 2027</td><td></td></tr></tbody></table>'],
+    ['wrong body cell count', '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><td>`gemini-a`</td><td>a</td><td>May 7, 2027</td></tr></tbody></table>'],
+    ['td header row without thead', '<table><tbody><tr><td>Model</td><td>Release date</td><td>Shutdown date</td><td>Recommended replacement</td></tr><tr><td>`gemini-a`</td><td>a</td><td>May 7, 2027</td><td></td></tr></tbody></table>'],
+    ['second model id in parenthetical', '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><td>`gemini-a` (`gemini-b`)</td><td>a</td><td>May 7, 2027</td><td></td></tr></tbody></table>'],
+    ['raw html tag inside cell', '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><td>`gemini-a`</td><td>a</td><td><s>May 7, 2027</s></td><td></td></tr></tbody></table>'],
+  ]) {
+    strictAssert.throws(() => parseGoogleDeprecations(`# Gemini deprecations\n\n## Models {#models}\n\n${bad}\n`), /^Error: google deprecations /, label)
+  }
+})
 reviewTest('Google Markdown: offline runs read the Markdown fixture and cite the human page', () => {
   assert(findFixture(fixtures, 'google', 'deprecations').endsWith('google-deprecations.md'), 'Google fixture is the Markdown page')
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-google-md-'))
@@ -5500,13 +5577,25 @@ reviewTest('PR 126 late review: an unclosed heading inside a table does not swal
 reviewTest('PR 126 late review: OpenAI skips a hyphenated product name such as Fine-tuning API', () => {
   strictAssert.deepEqual(parseOpenAIDeprecations(shapesOpenAIPage('Fine-tuning API') + openAIValidTable).map(record => record.id), ['gpt-4.1-2025-04-14'])
 })
-reviewTest('OpenAI skips the live Agent Builder and Evals workflow product rows while still refusing look-alikes', () => {
-  for (const cell of ['Agent Builder', 'Evals API and dashboard, Datasets, prompt optimizer, and graders for eval workflows']) {
+reviewTest('OpenAI skips the live Agent Builder, Evals workflow, and Self-serve fine-tuning product rows while still refusing look-alikes', () => {
+  for (const cell of [
+    'Agent Builder',
+    'Evals API and dashboard, Datasets, prompt optimizer, and graders for eval workflows',
+    'Self-serve fine-tuning API and dashboard',
+  ]) {
     strictAssert.deepEqual(parseOpenAIDeprecations(shapesOpenAIPage(cell) + openAIValidTable).map(record => record.id), ['gpt-4.1-2025-04-14'], cell)
     const md = `## 2026-10-15: Deprecations\n\n| Shutdown date | Affected model or feature | Listed replacement | Notice date |\n| --- | --- | --- | --- |\n| Nov 30, 2026 | ${cell} | [Guide](https://developers.openai.com/api/docs/guides/evals) | Jun 3, 2026 |\n| Jan 14, 2027 | \`gpt-4.1-2025-04-14\` | \`gpt-6-luna\` | Jun 3, 2026 |\n`
     strictAssert.deepEqual(parseOpenAIDeprecationsMarkdown(md).map(record => record.id), ['gpt-4.1-2025-04-14'], `md: ${cell}`)
   }
-  for (const cell of ['Agent Builder (gpt-4o)', 'Evals API and gpt-4o', '<code>gpt-4o-2024-05-13</code> <code>Agent Builder</code>', 'Prompt Optimizer']) {
+  for (const cell of [
+    'Agent Builder (gpt-4o)',
+    'Evals API and gpt-4o',
+    'Self-serve fine-tuning API and dashboard (gpt-4o)',
+    '<code>gpt-4o-2024-05-13</code> <code>Agent Builder</code>',
+    '<code>gpt-4o-2024-05-13</code> <code>Self-serve fine-tuning API and dashboard</code>',
+    'Prompt Optimizer',
+    'Self-serve fine-tuning',
+  ]) {
     strictAssert.throws(() => parseOpenAIDeprecations(shapesOpenAIPage(cell) + openAIValidTable), /openai deprecations table refused row: (?:invalid-model-id|model ids beside endpoint-or-product tokens): /, cell)
   }
 })

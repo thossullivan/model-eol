@@ -26,6 +26,7 @@
     "cohere": {
       "url": "https://docs.cohere.com/docs/deprecations.md",
       "tables": [
+        "deprecation date | deprecated model | deprecated model price | recommended replacement [4 cols]",
         "shutdown date | deprecated model | deprecated model price | recommended replacement [4 cols]"
       ]
     },
