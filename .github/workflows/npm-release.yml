@@ -357,4 +357,4 @@ jobs:
           cd _native-assets
           LC_ALL=C sha256sum model-eol-scan-*.tar.gz model-eol-scan-*.zip > "model-eol-scan-${RELEASE_TAG}-SHA256SUMS.txt"
           cat "model-eol-scan-${RELEASE_TAG}-SHA256SUMS.txt"
-          gh release upload "$RELEASE_TAG" model-eol-scan-*.tar.gz model-eol-scan-*.zip "model-eol-scan-${RELEASE_TAG}-SHA256SUMS.txt" --clobber
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" model-eol-scan-*.tar.gz model-eol-scan-*.zip "model-eol-scan-${RELEASE_TAG}-SHA256SUMS.txt" --clobber
