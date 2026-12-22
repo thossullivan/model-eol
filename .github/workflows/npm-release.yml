@@ -222,6 +222,30 @@ jobs:
               --notes "Automated feed-data release: the weekly refresh landed material feed changes, republished so \`npx model-eol\` always checks against current retirement dates. The semantic diff is in the merged feed-refresh PR. No code changes."
           fi
 
+      - name: Package and attach hashed feeds bundle to GitHub release
+        if: steps.guard.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.exact.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.exact.outputs.version }}
+          RELEASE_COMMIT: ${{ steps.exact.outputs.release_commit }}
+          FEEDS_BUNDLE_DIR: ${{ runner.temp }}/model-eol-release-feeds
+        run: |
+          set -euo pipefail
+          rm -rf "$FEEDS_BUNDLE_DIR"
+          node scripts/build-release-feeds.mjs \
+            --out-dir "$FEEDS_BUNDLE_DIR" \
+            --version "$RELEASE_VERSION" \
+            --tag "$RELEASE_TAG" \
+            --release-sha "$RELEASE_COMMIT" \
+            --repo "$GITHUB_REPOSITORY"
+          gh release upload "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            "$FEEDS_BUNDLE_DIR/model-eol-feeds-${RELEASE_TAG}.tar.gz" \
+            "$FEEDS_BUNDLE_DIR/model-eol-publication-${RELEASE_TAG}.json" \
+            "$FEEDS_BUNDLE_DIR/model-eol-feeds-${RELEASE_TAG}-SHA256SUMS.txt" \
+            --clobber
+
       - name: Verify remote release refs and GitHub release
         if: steps.guard.outputs.changed == 'true'
         env:

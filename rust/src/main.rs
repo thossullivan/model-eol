@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 use std::time::Instant;
 
+use model_eol_scan::feed::{
+    current_epoch_ms, evaluate_feed, evaluate_feed_registry_rows, parse_and_validate_feed,
+    parse_rfc3339_ms, EvalOptions, EvaluatedLifecycle, RegistryRow, DEFAULT_RETIRING_DAYS,
+};
 use model_eol_scan::json::{parse_json, write_json_str};
 use model_eol_scan::scanner::{FileJob, FileScanResult, KeyEntry, MappedRoute, Scanner};
 use model_eol_scan::PROTOCOL_VERSION;
@@ -609,10 +613,221 @@ fn run_standalone(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn write_opt_str(out: &mut String, val: &Option<String>) {
+    match val {
+        Some(s) => write_json_str(out, s),
+        None => out.push_str("null"),
+    }
+}
+
+fn write_evaluated_lifecycle(out: &mut String, ev: &EvaluatedLifecycle) {
+    out.push_str("{\"id\":");
+    write_json_str(out, &ev.id);
+    out.push_str(",\"aliases\":[");
+    for (i, a) in ev.aliases.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_json_str(out, a);
+    }
+    out.push_str("],\"publisher\":");
+    write_json_str(out, &ev.publisher);
+    out.push_str(",\"status\":");
+    write_json_str(out, ev.status.as_str());
+    out.push_str(",\"shutdown\":");
+    write_opt_str(out, &ev.shutdown);
+    out.push_str(",\"date_precision\":");
+    write_opt_str(out, &ev.date_precision);
+    out.push_str(",\"distribution_status\":");
+    write_opt_str(out, &ev.distribution_status);
+    out.push_str(",\"via\":");
+    write_opt_str(out, &ev.via);
+    out.push_str(",\"days\":");
+    match ev.days {
+        Some(d) => {
+            let _ = write!(out, "{}", d);
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"safe_until\":");
+    write_opt_str(out, &ev.safe_until);
+    out.push_str(",\"replacement\":");
+    write_opt_str(out, &ev.replacement);
+    out.push_str(",\"replacement_options\":[");
+    for (i, ro) in ev.replacement_options.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_json_str(out, ro);
+    }
+    out.push_str("],\"replacement_note\":");
+    write_opt_str(out, &ev.replacement_note);
+    out.push_str(",\"evidence_url\":");
+    write_opt_str(out, &ev.evidence_url);
+    out.push_str(",\"checked_at\":");
+    write_json_str(out, &ev.checked_at);
+    out.push('}');
+}
+
+fn write_registry_row(out: &mut String, row: &RegistryRow) {
+    out.push_str("{\"id\":");
+    write_json_str(out, &row.id);
+    out.push_str(",\"provider\":");
+    write_json_str(out, &row.provider);
+    out.push_str(",\"status\":");
+    write_json_str(out, row.status.as_str());
+    out.push_str(",\"shutdown\":");
+    write_opt_str(out, &row.shutdown);
+    out.push_str(",\"date_precision\":");
+    write_opt_str(out, &row.date_precision);
+    out.push_str(",\"replacement\":");
+    write_opt_str(out, &row.replacement);
+    out.push_str(",\"evidence\":[");
+    for (i, e) in row.evidence.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"kind\":");
+        write_json_str(out, e.kind);
+        out.push_str(",\"url\":");
+        write_json_str(out, &e.url);
+        out.push_str(",\"checkedAt\":");
+        write_json_str(out, &e.checked_at);
+        out.push('}');
+    }
+    out.push_str("]}");
+}
+
+fn run_eval_feed(args: &[String]) -> Result<(), String> {
+    let mut file_path: Option<PathBuf> = None;
+    let mut via: Option<String> = None;
+    let mut days: i64 = DEFAULT_RETIRING_DAYS;
+    let mut now_ms: Option<i64> = None;
+    let mut allow_http_evidence = false;
+    let mut check_future_generated = false;
+    let mut format = "lifecycle".to_string();
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--file" => {
+                i += 1;
+                file_path = Some(PathBuf::from(
+                    args.get(i).ok_or_else(|| "--file requires a path".to_string())?,
+                ));
+            }
+            "--via" => {
+                i += 1;
+                let v = args
+                    .get(i)
+                    .ok_or_else(|| "--via requires a channel".to_string())?;
+                if v.is_empty() {
+                    return Err("--via must be non-empty".to_string());
+                }
+                via = Some(v.clone());
+            }
+            "--days" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| "--days requires a non-negative integer".to_string())?;
+                days = raw
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|&n| n >= 0)
+                    .ok_or_else(|| format!("--days must be a non-negative integer, got {}", raw))?;
+            }
+            "--now" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| "--now requires an RFC 3339 timestamp".to_string())?;
+                now_ms = Some(
+                    parse_rfc3339_ms(raw).map_err(|m| format!("invalid --now {}: {}", raw, m))?,
+                );
+            }
+            "--allow-http-evidence" => allow_http_evidence = true,
+            "--check-future-generated" => check_future_generated = true,
+            "--format" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| "--format requires lifecycle or rows".to_string())?;
+                if raw != "lifecycle" && raw != "rows" {
+                    return Err(format!("--format must be lifecycle or rows, got {}", raw));
+                }
+                format = raw.clone();
+            }
+            other => return Err(format!("unknown eval-feed argument {}", other)),
+        }
+        i += 1;
+    }
+
+    let raw_json = match file_path {
+        Some(path) => fs::read_to_string(&path)
+            .map_err(|e| format!("failed to read {}: {}", path.display(), e))?,
+        None => {
+            let mut buf = String::new();
+            io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| format!("failed to read stdin: {}", e))?;
+            buf
+        }
+    };
+
+    let resolved_now = now_ms.unwrap_or_else(current_epoch_ms);
+    let feed = parse_and_validate_feed(&raw_json, Some(resolved_now), check_future_generated)
+        .map_err(|e| e.to_string())?;
+    let opts = EvalOptions {
+        via: via.clone(),
+        days,
+        now_ms: resolved_now,
+        require_https_evidence: !allow_http_evidence,
+    };
+
+    let mut out = String::with_capacity(feed.models.len() * 192 + 128);
+    if format == "rows" {
+        let rows = evaluate_feed_registry_rows(&feed, &opts).map_err(|e| e.to_string())?;
+        out.push_str("{\"schema\":\"model-eol-scan/registry-rows@1\",\"rows\":[");
+        for (idx, row) in rows.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            write_registry_row(&mut out, row);
+        }
+        out.push_str("]}\n");
+    } else {
+        let evaluated = evaluate_feed(&feed, &opts).map_err(|e| e.to_string())?;
+        out.push_str("{\"schema\":\"model-eol-scan/eval-feed@1\",\"publisher\":");
+        write_json_str(&mut out, &feed.publisher);
+        out.push_str(",\"generated\":");
+        write_json_str(&mut out, &feed.generated);
+        out.push_str(",\"checked_at\":");
+        write_json_str(&mut out, &feed.checked_at_utc());
+        out.push_str(",\"via\":");
+        write_opt_str(&mut out, &via);
+        let _ = write!(out, ",\"days\":{},\"models\":[", days);
+        for (idx, ev) in evaluated.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            write_evaluated_lifecycle(&mut out, ev);
+        }
+        out.push_str("]}\n");
+    }
+
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(out.as_bytes())
+        .map_err(|e| format!("failed to write eval-feed stdout: {e}"))?;
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let res = match args.first().map(String::as_str) {
         Some("--batch") => run_batch(),
+        Some("eval-feed") => run_eval_feed(&args[1..]),
         Some("--version") => {
             println!("model-eol-scan {} ({})", env!("CARGO_PKG_VERSION"), PROTOCOL_VERSION);
             Ok(())

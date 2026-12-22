@@ -105,6 +105,13 @@ absent. Set `MODEL_EOL_SCANNER=rust` to require the native binary (failing
 closed if missing), `MODEL_EOL_SCANNER=js` to force JavaScript, or
 `MODEL_EOL_SCANNER_BIN=/path/to/model-eol-scan` to point at an explicit binary.
 
+The same zero-dependency Rust crate also exposes a `model-eol/0.1` feed parser
+and 5-step lifecycle evaluator (`model_eol_scan::feed` in Rust, or
+`model-eol-scan eval-feed [--file PATH] [--via CHANNEL] [--days N] [--now RFC3339] [--format lifecycle|rows]`),
+and every GitHub Release attaches a SHA-256-verified feed snapshot
+(`model-eol-feeds-vX.Y.Z.tar.gz`, `model-eol-publication-vX.Y.Z.json`, and
+`model-eol-feeds-vX.Y.Z-SHA256SUMS.txt`) for offline downstream consumers.
+
 Feed coverage: <!-- feeds-status -->Amazon (4 entries), Anthropic (38 entries), Cohere (52 entries), Google (119 entries), Mistral (49 entries) and OpenAI (221 entries), generated from the providers' live deprecation pages plus the AWS Bedrock, Google Vertex AI, and Azure Foundry lifecycle pages, feed data generated 2026-12-21<!-- /feeds-status -->.
 
 ## Commands

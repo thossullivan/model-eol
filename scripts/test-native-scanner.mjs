@@ -1,12 +1,14 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { loadFeeds } from '../lib/feeds.mjs'
+import { lifecycleFor, loadFeeds } from '../lib/feeds.mjs'
 import { parseScannerMode, resolveNativeScannerBin } from '../lib/native-scanner.mjs'
 import { scanTargets } from '../lib/scanner.mjs'
+import { validateFeed } from '../lib/validate-feed.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const assert = (cond, msg) => {
@@ -141,6 +143,97 @@ try {
   assert(edgePair.rust.modelRefs.some(r => r.mapped_from === 'my-azure-deploy' && r.resolved_provider === 'azure-ai-foundry'), 'mapped route matched in Rust')
   assert(edgePair.rust.modelRefs.some(r => r.occurrence === 1), 'second occurrence index preserved in Rust')
   assert(edgePair.rust.modelRefs.some(r => r.resolved_provider === 'aws-bedrock'), 'classificationPathFor override honored in Rust')
+
+  // Differential parity for eval-feed across all committed feeds and channels.
+  const fixedNowIso = '2026-08-15T12:00:00Z'
+  const fixedNow = new Date(fixedNowIso)
+  const feedFiles = fs.readdirSync(path.join(root, 'feeds')).filter(f => f.endsWith('.json')).sort()
+  let evaluatedPairs = 0
+  for (const file of feedFiles) {
+    const fullPath = path.join(root, 'feeds', file)
+    const feed = JSON.parse(fs.readFileSync(fullPath, 'utf8'))
+    for (const via of [null, 'aws-bedrock', 'azure-ai-foundry', 'vertex-ai']) {
+      const args = ['eval-feed', '--file', fullPath, '--days', '90', '--now', fixedNowIso]
+      if (via) args.push('--via', via)
+      const res = spawnSync(nativeBin, args, { encoding: 'utf8' })
+      assert(res.status === 0, `eval-feed succeeds for ${file} (via=${via ?? 'publisher'})`)
+      const out = JSON.parse(res.stdout)
+      assert(out.schema === 'model-eol-scan/eval-feed@1', `eval-feed schema matches for ${file}`)
+      assert(out.models.length === feed.models.length, `eval-feed model count matches for ${file}`)
+      for (let i = 0; i < feed.models.length; i++) {
+        const entry = feed.models[i]
+        const jsLife = lifecycleFor(entry, {
+          days: 90,
+          via,
+          today: fixedNow,
+          policy: feed.policy ?? null,
+          generated: feed.generated,
+        })
+        const rsLife = out.models[i]
+        const expected = {
+          status: jsLife.status,
+          shutdown: jsLife.shutdown ?? null,
+          date_precision: jsLife.date_precision ?? null,
+          distribution_status: jsLife.distribution_status ?? null,
+          via: jsLife.via ?? null,
+          days: jsLife.days ?? null,
+          safe_until: jsLife.safe_until ?? null,
+        }
+        const actual = {
+          status: rsLife.status,
+          shutdown: rsLife.shutdown,
+          date_precision: rsLife.date_precision,
+          distribution_status: rsLife.distribution_status,
+          via: rsLife.via,
+          days: rsLife.days,
+          safe_until: rsLife.safe_until,
+        }
+        if (!isDeepStrictEqual(expected, actual)) {
+          throw new Error(`eval-feed parity mismatch on ${file} model ${entry.id} (via=${via}): JS=${JSON.stringify(expected)} RS=${JSON.stringify(actual)}`)
+        }
+        evaluatedPairs++
+      }
+    }
+  }
+  assert(evaluatedPairs > 0, `eval-feed matches JS lifecycleFor across all committed feeds and channels (${evaluatedPairs} checks)`)
+
+  // Verify --format rows expands aliases and sorts by id, and enforces HTTPS evidence unless overridden.
+  const rowsRes = spawnSync(nativeBin, ['eval-feed', '--format', 'rows', '--days', '90', '--now', '2026-06-01T12:00:00Z'], {
+    input: fs.readFileSync(path.join(syntheticFeedDir, 'openai.json'), 'utf8'),
+    encoding: 'utf8',
+  })
+  assert(rowsRes.status === 0, 'eval-feed --format rows succeeds from stdin')
+  const rowsOut = JSON.parse(rowsRes.stdout)
+  assert(rowsOut.schema === 'model-eol-scan/registry-rows@1', 'eval-feed rows emits expected schema')
+  assert(isDeepStrictEqual(rowsOut.rows.map(r => r.id), ['synth-model', 'synth-model-2026-01-01', 'synth-model-next']), 'eval-feed rows expands aliases and sorts ids')
+  assert(rowsOut.rows[0].status === 'retiring' && rowsOut.rows[0].evidence[0].url === 'https://example.invalid/deprecations', 'eval-feed rows computes retiring status and evidence')
+
+  const httpFeed = JSON.stringify({
+    spec: 'model-eol/0.1',
+    publisher: 'openai',
+    generated: '2026-06-01T00:00:00Z',
+    source: 'http://example.invalid/deprecations',
+    models: [{ id: 'm1', shutdown: '2026-07-01' }],
+  })
+  const httpBlocked = spawnSync(nativeBin, ['eval-feed', '--now', '2026-06-01T00:00:00Z'], { input: httpFeed, encoding: 'utf8' })
+  assert(httpBlocked.status === 2, 'eval-feed refuses http:// evidence by default')
+  const httpAllowed = spawnSync(nativeBin, ['eval-feed', '--allow-http-evidence', '--now', '2026-06-01T00:00:00Z'], { input: httpFeed, encoding: 'utf8' })
+  assert(httpAllowed.status === 0, 'eval-feed accepts http:// evidence with --allow-http-evidence')
+
+  // Negative validation parity against validateFeed().
+  const invalidFeeds = [
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', extra: 1, models: [] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-02-29T00:00:00Z', models: [] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', source: 'https://e.invalid', models: [{ id: 'a', announced: '2026-07-02', shutdown: '2026-07-01' }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', source: 'https://e.invalid', models: [{ id: 'a', shutdown: '2026-07-01', date_precision: 'tentative', announced: '2026-06-01' }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', replacement: 'does-not-exist' }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', distributions: [{ via: 'PUBLISHER' }] }] },
+  ]
+  for (const [idx, bad] of invalidFeeds.entries()) {
+    assert(validateFeed(bad).length > 0, `JS validateFeed rejects invalid case ${idx}`)
+    const badRes = spawnSync(nativeBin, ['eval-feed', '--allow-http-evidence'], { input: JSON.stringify(bad), encoding: 'utf8' })
+    assert(badRes.status === 2, `Rust eval-feed rejects invalid case ${idx}`)
+  }
 } finally {
   if (prevMode === undefined) delete process.env.MODEL_EOL_SCANNER
   else process.env.MODEL_EOL_SCANNER = prevMode

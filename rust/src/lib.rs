@@ -1,6 +1,7 @@
 pub mod ac;
 pub mod candidates;
 pub mod doc_filter;
+pub mod feed;
 pub mod json;
 pub mod scanner;
 pub mod signals;
@@ -12,6 +13,10 @@ mod tests {
     use crate::ac::AhoCorasick;
     use crate::candidates::{find_candidates_in_line, is_obvious_candidate_noise};
     use crate::doc_filter::{is_generated_source, is_model_eol_document};
+    use crate::feed::{
+        days_until, evaluate_feed, evaluate_feed_registry_rows, parse_and_validate_feed,
+        parse_rfc3339_ms, EvalOptions, LifecycleStatus,
+    };
     use crate::json::parse_json;
     use crate::scanner::{KeyEntry, MappedRoute, Scanner};
     use crate::signals::SignalMatcher;
@@ -93,5 +98,97 @@ mod tests {
         assert_eq!(res2.model_refs.len(), 1);
         assert_eq!(res2.model_refs[0].mapped_from.as_deref(), Some("deploy/gpt-4"));
         assert_eq!(res2.model_refs[0].resolved_provider, "azure-ai-foundry");
+    }
+
+    #[test]
+    fn feed_parse_and_five_step_eval() {
+        let raw = r#"{
+            "spec": "model-eol/0.1",
+            "publisher": "anthropic",
+            "generated": "2026-06-01T12:00:00Z",
+            "source": "https://example.invalid/deprecations",
+            "policy": { "min_notice_days": 60, "source": "https://example.invalid/policy" },
+            "models": [
+                {
+                    "id": "m-retired",
+                    "aliases": ["m-ret"],
+                    "announced": "2026-01-01",
+                    "shutdown": "2026-05-01",
+                    "replacement": "m-ok",
+                    "distributions": [
+                        { "via": "aws-bedrock", "shutdown": "2026-09-15", "status": "active" }
+                    ]
+                },
+                {
+                    "id": "m-retiring",
+                    "announced": "2026-04-01",
+                    "shutdown": "2026-07-15",
+                    "replacement": "m-ok"
+                },
+                {
+                    "id": "m-tentative",
+                    "shutdown": "2026-07-01",
+                    "date_precision": "tentative"
+                },
+                {
+                    "id": "m-watch",
+                    "announced": "2026-05-20"
+                },
+                {
+                    "id": "m-ok"
+                }
+            ]
+        }"#;
+        let now_ms = parse_rfc3339_ms("2026-06-01T12:00:00Z").unwrap();
+        let feed = parse_and_validate_feed(raw, Some(now_ms), true).unwrap();
+        assert_eq!(feed.checked_at_utc(), "2026-06-01");
+        assert_eq!(days_until("2026-06-01", now_ms).unwrap(), 0);
+        assert_eq!(days_until("2026-05-31", now_ms).unwrap(), -1);
+        assert_eq!(days_until("2026-06-02", now_ms).unwrap(), 1);
+
+        let opts = EvalOptions {
+            via: None,
+            days: 90,
+            now_ms,
+            require_https_evidence: true,
+        };
+        let evals = evaluate_feed(&feed, &opts).unwrap();
+        assert_eq!(evals[0].status, LifecycleStatus::Retired);
+        assert_eq!(evals[1].status, LifecycleStatus::Retiring);
+        assert_eq!(evals[2].status, LifecycleStatus::Scheduled);
+        assert_eq!(evals[2].safe_until.as_deref(), Some("2026-07-31"));
+        assert_eq!(evals[3].status, LifecycleStatus::Watch);
+        assert_eq!(evals[4].status, LifecycleStatus::Ok);
+        assert_eq!(evals[4].safe_until.as_deref(), Some("2026-07-31"));
+
+        let bedrock = EvalOptions {
+            via: Some("aws-bedrock".to_string()),
+            ..opts.clone()
+        };
+        let b_evals = evaluate_feed(&feed, &bedrock).unwrap();
+        assert_eq!(b_evals[0].status, LifecycleStatus::Scheduled);
+        assert_eq!(b_evals[0].via.as_deref(), Some("aws-bedrock"));
+        assert_eq!(b_evals[1].via.as_deref(), Some("publisher-fallback"));
+        assert_eq!(b_evals[4].via, None);
+        assert_eq!(b_evals[4].safe_until, None);
+
+        let rows = evaluate_feed_registry_rows(&feed, &opts).unwrap();
+        assert_eq!(rows.len(), 6);
+        assert!(rows.windows(2).all(|w| w[0].id <= w[1].id));
+    }
+
+    #[test]
+    fn feed_validation_refuses_bad_inputs() {
+        let bad_cases = [
+            r#"{"spec":"model-eol/0.2","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-02-29T00:00:00Z","models":[]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","source":"https://e.invalid","models":[{"id":"a","announced":"2026-06-02","shutdown":"2026-06-01"}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","source":"https://e.invalid","models":[{"id":"a","shutdown":"2026-07-01","date_precision":"tentative","announced":"2026-06-01"}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","replacement":"missing"}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","distributions":[{"via":"PUBLISHER"}]}]}"#,
+        ];
+        for raw in bad_cases {
+            assert!(parse_and_validate_feed(raw, None, false).is_err(), "expected error for {}", raw);
+        }
     }
 }

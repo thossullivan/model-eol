@@ -173,6 +173,7 @@ jobs:
         run: |
           ./rust/target/release/model-eol-scan --version
           ./rust/target/release/model-eol-scan --feeds feeds test/fixture
+          ./rust/target/release/model-eol-scan eval-feed --file feeds/openai.json --days 90 --format rows > /dev/null
       - name: Native scanner parity tests
         run: node scripts/test-native-scanner.mjs
       - name: Full test suite forced through Rust scanner
