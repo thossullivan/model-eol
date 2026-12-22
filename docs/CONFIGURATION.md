@@ -180,6 +180,13 @@ A BAML client whose `provider` is a publisher's own API, such as
 `provider openai`, counts as a direct API call, so `plan` can patch its model
 ID.
 
+When the optional zero-dependency Rust scanner (`model-eol-scan`) is built
+locally or on `PATH`, `model-eol` uses it automatically for file scanning while
+applying the exact same `.model-eol.json` rules (`ignore`, `waivers`,
+`overrides`, `routes`, and incomplete-coverage checks). Override engine
+selection with `MODEL_EOL_SCANNER=auto|rust|js` or point to a specific binary
+with `MODEL_EOL_SCANNER_BIN`.
+
 ## Incomplete coverage
 
 When the scanner can't read part of the target, it reports incomplete

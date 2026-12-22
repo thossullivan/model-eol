@@ -78,14 +78,28 @@ node check.mjs path/to/your/repo --days 90
 
 For large repositories and monorepos, `model-eol` includes an optional
 zero-dependency Rust scanner (`rust/`, zero Cargo crates) that accelerates file
-scanning while keeping exact output parity with the JavaScript scanner:
+scanning by 4x to 6x in the CLI (and 15x to 20x standalone) while keeping exact
+output parity with the JavaScript scanner.
+
+Install a prebuilt binary from [GitHub Releases](https://github.com/thossullivan/model-eol/releases)
+(`linux-x64`, `linux-arm64`, `darwin-arm64`, or `win32-x64`) and verify its
+checksum before placing `model-eol-scan` on `PATH`:
+
+```sh
+gh release download v0.15.1 --repo thossullivan/model-eol \
+  -p 'model-eol-scan-v0.15.1-darwin-arm64.tar.gz' \
+  -p 'model-eol-scan-v0.15.1-SHA256SUMS.txt'
+shasum -a 256 -c model-eol-scan-v0.15.1-SHA256SUMS.txt --ignore-missing
+tar -xzf model-eol-scan-v0.15.1-darwin-arm64.tar.gz
+```
+
+Or build it offline from a checkout with Cargo:
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml --offline
 ```
 
-When `model-eol-scan` is built locally or installed on `PATH` (prebuilt binaries
-and `SHA256SUMS.txt` are attached to code releases on GitHub), `model-eol` uses
+When `model-eol-scan` is built locally or installed on `PATH`, `model-eol` uses
 it automatically and falls back to the built-in JavaScript scanner when it is
 absent. Set `MODEL_EOL_SCANNER=rust` to require the native binary (failing
 closed if missing), `MODEL_EOL_SCANNER=js` to force JavaScript, or
