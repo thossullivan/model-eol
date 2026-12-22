@@ -178,4 +178,5 @@ jobs:
       - name: Full test suite forced through Rust scanner
         env:
           MODEL_EOL_SCANNER: rust
+          MODEL_EOL_SCANNER_BIN: ${{ github.workspace }}/rust/target/release/model-eol-scan
         run: npm test

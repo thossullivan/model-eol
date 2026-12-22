@@ -289,7 +289,7 @@ jobs:
             ext: ''
             archive: tar.gz
           - target: darwin-arm64
-            os: macos-14
+            os: macos-latest
             ext: ''
             archive: tar.gz
           - target: win32-x64
