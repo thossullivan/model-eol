@@ -18,6 +18,7 @@ const SUITES = [
   'scripts/test-receipts.mjs',
   'scripts/test-public-site.mjs',
   'scripts/test-action-contract.mjs',
+  'scripts/test-native-scanner.mjs',
   'scripts/test-eval-harness.mjs',
   'scripts/test-feed-changelog.mjs',
   'refresh/test/markdown.mjs',

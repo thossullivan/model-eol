@@ -1,0 +1,22 @@
+[package]
+name = "model-eol-scan"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Zero-dependency Rust scanner engine for model-eol"
+
+[dependencies]
+
+[lib]
+name = "model_eol_scan"
+path = "src/lib.rs"
+
+[[bin]]
+name = "model-eol-scan"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

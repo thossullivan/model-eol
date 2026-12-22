@@ -45,6 +45,7 @@ npm test
 |---|---|
 | `check.mjs` | CLI entry point. It only dispatches; the logic is in `lib/`. |
 | `lib/` | Scanner, lifecycle dates, config, reports, plan and apply, validation, verify. |
+| `rust/` | Optional zero-dependency Rust scanner engine (`model-eol-scan`, zero Cargo crates). |
 | `bot/` | `model-eol-bot`: plan, evaluate, and publish against the GitHub API. |
 | `refresh/` | Feed generation. See [`refresh/README.md`](refresh/README.md). |
 | `feeds/` | Generated feeds. |
@@ -54,9 +55,18 @@ npm test
 
 `npm test` runs every suite: checker, refresh, bot, Action, schemas, the
 example eval harness, the packed npm package, the changelog, and the public
-site. It runs offline with no API keys, and CI runs the same command. For
-changes to the scanner or `--changed`, also run the end-to-end harness against
-a few real repositories:
+site. It runs offline with no API keys, and CI runs the same command. If you
+change the scanner or `rust/`, also test and build the native scanner offline
+and run the suite with it forced on:
+
+```bash
+cargo test --manifest-path rust/Cargo.toml --offline
+cargo build --release --manifest-path rust/Cargo.toml --offline
+MODEL_EOL_SCANNER=rust npm test
+```
+
+For changes to the scanner or `--changed`, also run the end-to-end harness
+against a few real repositories:
 
 ```bash
 node scripts/e2e-changed.mjs --checker ./check.mjs --repo ../some-repo --repo ../another-repo
@@ -102,9 +112,10 @@ format in `SPEC.md`, and parser behavior in `refresh/README.md`.
 
 ## Conventions
 
-- **No dependencies,** runtime or development. The test suite fails if one is
-  added. Everything the tool runs is in this repository, which keeps it easy to
-  audit.
+- **No dependencies,** runtime or development (zero npm packages in
+  `package.json`, and zero external crates in `rust/Cargo.toml`). The test
+  suite fails if one is added. Everything the tool runs is in this repository,
+  which keeps it easy to audit.
 - **Refuse bad input.** Malformed input fails with an error that names the
   problem. It is never replaced with a default or a guess.
 - **Comments are one short line** and say what the code can't. Put the

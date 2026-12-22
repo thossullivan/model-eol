@@ -155,3 +155,27 @@ jobs:
         with:
           name: action-uat-inventory
           path: action-uat-inventory.json
+
+  rust-scanner:
+    name: Rust scanner parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Rust unit tests (zero dependencies, offline)
+        run: cargo test --manifest-path rust/Cargo.toml --offline
+      - name: Build release native scanner
+        run: cargo build --release --manifest-path rust/Cargo.toml --offline
+      - name: Verify native scanner version and standalone scan
+        run: |
+          ./rust/target/release/model-eol-scan --version
+          ./rust/target/release/model-eol-scan --feeds feeds test/fixture
+      - name: Native scanner parity tests
+        run: node scripts/test-native-scanner.mjs
+      - name: Full test suite forced through Rust scanner
+        env:
+          MODEL_EOL_SCANNER: rust
+        run: npm test

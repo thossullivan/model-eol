@@ -74,6 +74,23 @@ git clone https://github.com/thossullivan/model-eol && cd model-eol
 node check.mjs path/to/your/repo --days 90
 ```
 
+### Optional native Rust scanner
+
+For large repositories and monorepos, `model-eol` includes an optional
+zero-dependency Rust scanner (`rust/`, zero Cargo crates) that accelerates file
+scanning while keeping exact output parity with the JavaScript scanner:
+
+```sh
+cargo build --release --manifest-path rust/Cargo.toml --offline
+```
+
+When `model-eol-scan` is built locally or installed on `PATH` (prebuilt binaries
+and `SHA256SUMS.txt` are attached to code releases on GitHub), `model-eol` uses
+it automatically and falls back to the built-in JavaScript scanner when it is
+absent. Set `MODEL_EOL_SCANNER=rust` to require the native binary (failing
+closed if missing), `MODEL_EOL_SCANNER=js` to force JavaScript, or
+`MODEL_EOL_SCANNER_BIN=/path/to/model-eol-scan` to point at an explicit binary.
+
 Feed coverage: <!-- feeds-status -->Amazon (4 entries), Anthropic (38 entries), Cohere (52 entries), Google (119 entries), Mistral (49 entries) and OpenAI (221 entries), generated from the providers' live deprecation pages plus the AWS Bedrock, Google Vertex AI, and Azure Foundry lifecycle pages, feed data generated 2026-12-21<!-- /feeds-status -->.
 
 ## Commands

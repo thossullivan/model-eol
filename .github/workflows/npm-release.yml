@@ -39,6 +39,11 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.guard.outputs.changed }}
+      release_version: ${{ steps.exact.outputs.version }}
+      release_tag: ${{ steps.exact.outputs.tag }}
+      release_commit: ${{ steps.exact.outputs.release_commit }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -264,3 +269,92 @@ jobs:
           path: _release-result/npm-release-result.json
           if-no-files-found: error
           overwrite: true
+
+  build-native-binaries:
+    name: Build native scanner (${{ matrix.target }})
+    needs: release
+    if: github.event_name == 'workflow_dispatch' && needs.release.outputs.released == 'true'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-latest
+            ext: ''
+            archive: tar.gz
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            ext: ''
+            archive: tar.gz
+          - target: darwin-arm64
+            os: macos-14
+            ext: ''
+            archive: tar.gz
+          - target: win32-x64
+            os: windows-latest
+            ext: '.exe'
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.release_commit }}
+          persist-credentials: false
+      - name: Test zero-dependency Rust scanner
+        run: cargo test --manifest-path rust/Cargo.toml --offline
+      - name: Build release binary
+        run: cargo build --release --manifest-path rust/Cargo.toml --offline
+      - name: Smoke-test native binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="rust/target/release/model-eol-scan${{ matrix.ext }}"
+          "$BIN" --version
+          "$BIN" --feeds feeds test/fixture
+      - name: Package release archive
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.release_tag }}
+          TARGET: ${{ matrix.target }}
+          EXT: ${{ matrix.ext }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          mkdir -p _native-dist
+          NAME="model-eol-scan-${RELEASE_TAG}-${TARGET}"
+          if [ "$ARCHIVE" = 'tar.gz' ]; then
+            tar -C rust/target/release -czf "_native-dist/${NAME}.tar.gz" "model-eol-scan${EXT}"
+          else
+            powershell -NoProfile -Command "Compress-Archive -Path 'rust/target/release/model-eol-scan.exe' -DestinationPath '_native-dist/${NAME}.zip' -Force"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.target }}
+          path: _native-dist/*
+          if-no-files-found: error
+
+  publish-native-binaries:
+    name: Attach native scanner binaries to GitHub release
+    needs: [release, build-native-binaries]
+    if: github.event_name == 'workflow_dispatch' && needs.release.outputs.released == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: _native-assets
+          merge-multiple: true
+      - name: Generate SHA-256 checksums and attach to GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.release.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          cd _native-assets
+          LC_ALL=C sha256sum model-eol-scan-*.tar.gz model-eol-scan-*.zip > "model-eol-scan-${RELEASE_TAG}-SHA256SUMS.txt"
+          cat "model-eol-scan-${RELEASE_TAG}-SHA256SUMS.txt"
+          gh release upload "$RELEASE_TAG" model-eol-scan-*.tar.gz model-eol-scan-*.zip "model-eol-scan-${RELEASE_TAG}-SHA256SUMS.txt" --clobber
