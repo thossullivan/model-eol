@@ -9,6 +9,7 @@ import { compareFeeds, renderSemanticDiff } from './diff.mjs'
 import {
   DISTRIBUTORS,
   loadDistributorSource,
+  materializeAmazonBedrockModels,
   mergeDistributions,
   sourceConflictSummary,
 } from './distributors.mjs'
@@ -258,7 +259,12 @@ export async function run(options) {
       let state
       try {
         source = await loadDistributorSource(distributor, { fixtures: options.fixtures, now: refreshClock })
-        state = mergeDistributions(generated, {
+        const feedsForMerge = distributor === 'aws-bedrock'
+          ? generated.map(item => (item.provider.publisher === 'amazon'
+              ? { ...item, feed: materializeAmazonBedrockModels(item.feed, source.records) }
+              : item))
+          : generated
+        state = mergeDistributions(feedsForMerge, {
           records: source.records,
           sourceUrl: source.sourceUrl,
           via: distributor,

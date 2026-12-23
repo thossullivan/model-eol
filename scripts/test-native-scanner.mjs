@@ -221,6 +221,7 @@ try {
   assert(httpAllowed.status === 0, 'eval-feed accepts http:// evidence with --allow-http-evidence')
 
   // Negative validation parity against validateFeed().
+  const kelvinFallback = `publisher-fallbac${String.fromCharCode(0x212a)}`
   const invalidFeeds = [
     { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', extra: 1, models: [] },
     { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-02-29T00:00:00Z', models: [] },
@@ -228,12 +229,67 @@ try {
     { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', source: 'https://e.invalid', models: [{ id: 'a', shutdown: '2026-07-01', date_precision: 'tentative', announced: '2026-06-01' }] },
     { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', replacement: 'does-not-exist' }] },
     { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', distributions: [{ via: 'PUBLISHER' }] }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', distributions: [{ via: kelvinFallback }] }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', distributions: [{ via: 'aws-bedrock', model_ids: [] }] }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', distributions: [{ via: 'aws-bedrock', model_ids: ['vendor.a-v1:0', 'vendor.a-v1:0'] }] }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', distributions: [{ via: 'aws-bedrock', model_ids: ['bad id'] }] }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', external_ids: {} }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', external_ids: { 'Publisher-Fallback': ['vendor/a'] } }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', external_ids: { [kelvinFallback]: ['vendor/a'] } }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', external_ids: { 'aws-bedrock': ['vendor.a-v1:0'] }, distributions: [{ via: 'aws-bedrock' }] }] },
+    { spec: 'model-eol/0.1', publisher: 'x', generated: '2026-06-01T00:00:00Z', models: [{ id: 'a', external_ids: { openrouter: ['vendor/a', 'vendor/a'] } }] },
   ]
   for (const [idx, bad] of invalidFeeds.entries()) {
     assert(validateFeed(bad).length > 0, `JS validateFeed rejects invalid case ${idx}`)
     const badRes = spawnSync(nativeBin, ['eval-feed', '--allow-http-evidence'], { input: JSON.stringify(bad), encoding: 'utf8' })
     assert(badRes.status === 2, `Rust eval-feed rejects invalid case ${idx}`)
   }
+
+  // Error-path parity for external_ids channel keys between JS validateFeed and Rust eval-feed.
+  const externalIdPathCases = [
+    ['identifier channel', { openrouter: ['vendor/a', 'vendor/a'] }],
+    ['hyphenated channel', { 'together-ai': [] }],
+    ['empty channel', { '': ['vendor/a'] }],
+    ['NUL control char channel', { 'open\u0000router': ['vendor/a'] }],
+    ['newline control char channel', { 'open\nrouter': ['vendor/a'] }],
+    ['C1 control char channel', { 'open\u0085router': ['vendor/a'] }],
+    ['Kelvin-sign reserved channel', { [kelvinFallback]: ['vendor/a'] }],
+  ]
+  for (const [label, externalIds] of externalIdPathCases) {
+    const bad = {
+      spec: 'model-eol/0.1',
+      publisher: 'x',
+      generated: '2026-06-01T00:00:00Z',
+      models: [{ id: 'a', external_ids: externalIds }],
+    }
+    const jsErrors = validateFeed(bad)
+    assert(jsErrors.length > 0, `JS validateFeed rejects ${label}`)
+    const badRes = spawnSync(nativeBin, ['eval-feed', '--allow-http-evidence'], { input: JSON.stringify(bad), encoding: 'utf8' })
+    assert(badRes.status === 2, `Rust eval-feed rejects ${label}`)
+    const expectedLine = `model-eol-scan: ${jsErrors[0].path}: ${jsErrors[0].message}\n`
+    assert(badRes.stderr === expectedLine, `Rust error path matches JS for ${label}: got ${JSON.stringify(badRes.stderr)} expected ${JSON.stringify(expectedLine)}`)
+  }
+
+  const validCrossChannelFeed = {
+    spec: 'model-eol/0.1',
+    publisher: 'anthropic',
+    generated: '2026-06-01T00:00:00Z',
+    source: 'https://example.invalid/deprecations',
+    models: [{
+      id: 'claude-sonnet-4-20250514',
+      external_ids: { openrouter: ['anthropic/claude-sonnet-4', 'anthropic/claude-sonnet-4:beta'] },
+      distributions: [
+        { via: 'aws-bedrock', model_ids: ['anthropic.claude-sonnet-4-20250514-v1:0'], status: 'active' },
+        { via: 'vertex-ai', model_ids: ['publishers/anthropic/models/claude-sonnet-4@20250514'] },
+      ],
+    }],
+  }
+  assert(validateFeed(validCrossChannelFeed).length === 0, 'JS validateFeed accepts distributions[].model_ids and external_ids')
+  const validCrossRes = spawnSync(nativeBin, ['eval-feed', '--now', '2026-06-01T00:00:00Z'], {
+    input: JSON.stringify(validCrossChannelFeed),
+    encoding: 'utf8',
+  })
+  assert(validCrossRes.status === 0, 'Rust eval-feed accepts distributions[].model_ids and external_ids')
 } finally {
   if (prevMode === undefined) delete process.env.MODEL_EOL_SCANNER
   else process.env.MODEL_EOL_SCANNER = prevMode

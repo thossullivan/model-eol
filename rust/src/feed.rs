@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::json::{parse_json, JsonValue};
+use crate::json::{parse_json, write_json_str, JsonValue};
 
 pub const EOL_FEED_SPEC: &str = "model-eol/0.1";
 pub const DEFAULT_RETIRING_DAYS: i64 = 90;
@@ -43,6 +43,7 @@ pub struct FeedPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedDistribution {
     pub via: String,
+    pub model_ids: Vec<String>,
     pub announced: Option<String>,
     pub shutdown: Option<String>,
     pub date_precision: Option<String>,
@@ -62,6 +63,7 @@ pub struct FeedModelEntry {
     pub replacement_note: Option<String>,
     pub notes: Option<String>,
     pub source: Option<String>,
+    pub external_ids: BTreeMap<String, Vec<String>>,
     pub distributions: Vec<FeedDistribution>,
 }
 
@@ -332,6 +334,43 @@ fn is_valid_model_id(s: &str) -> bool {
             .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
+fn is_valid_channel_model_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= MAX_IDENTIFIER_LEN
+        && b[0].is_ascii_alphanumeric()
+        && b.iter().all(|&c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b':' | b'/' | b'@' | b'-')
+        })
+}
+
+fn check_channel_model_ids(val: &JsonValue, path: &str) -> Result<Vec<String>, FeedError> {
+    let arr = val
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| FeedError::new(format!("{}: must be a non-empty array", path)))?;
+    let mut out = Vec::with_capacity(arr.len());
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for (idx, item) in arr.iter().enumerate() {
+        let item_path = format!("{}[{}]", path, idx);
+        let s = check_string(item, &item_path, MAX_IDENTIFIER_LEN)?;
+        if !is_valid_channel_model_id(s) {
+            return Err(FeedError::new(format!(
+                "{}: must be a grammar-valid channel model ID",
+                item_path
+            )));
+        }
+        if let Some(prev) = seen.insert(s.to_string(), item_path.clone()) {
+            return Err(FeedError::new(format!(
+                "{}: duplicate channel model ID \"{}\" also used at {}",
+                item_path, s, prev
+            )));
+        }
+        out.push(s.to_string());
+    }
+    Ok(out)
+}
+
 fn is_http_or_https_url(s: &str) -> bool {
     if s.len() > MAX_URL_LEN || has_control_char(s) {
         return false;
@@ -353,6 +392,31 @@ fn is_http_or_https_url(s: &str) -> bool {
     true
 }
 
+fn is_json_identifier(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && (b[0].is_ascii_alphabetic() || b[0] == b'_')
+        && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+fn json_child_path(parent: &str, key: &str) -> String {
+    if is_json_identifier(key) {
+        if parent.is_empty() || parent == "$" {
+            key.to_string()
+        } else {
+            format!("{}.{}", parent, key)
+        }
+    } else {
+        let base = if parent == "$" { "" } else { parent };
+        let mut out = String::with_capacity(base.len() + key.len() + 4);
+        out.push_str(base);
+        out.push('[');
+        write_json_str(&mut out, key);
+        out.push(']');
+        out
+    }
+}
+
 fn check_allowed_keys(
     obj: &HashMap<String, JsonValue>,
     allowed: &[&str],
@@ -362,11 +426,7 @@ fn check_allowed_keys(
     keys.sort();
     for k in keys {
         if !allowed.contains(&k.as_str()) {
-            let loc = if path == "$" {
-                k.clone()
-            } else {
-                format!("{}.{}", path, k)
-            };
+            let loc = json_child_path(path, k);
             return Err(FeedError::new(format!("{}: unknown field", loc)));
         }
     }
@@ -549,6 +609,7 @@ pub fn parse_and_validate_feed(
                 "replacement_note",
                 "notes",
                 "source",
+                "external_ids",
                 "distributions",
             ],
             &at,
@@ -682,11 +743,11 @@ pub fn parse_and_validate_feed(
         }
 
         let mut distributions = Vec::new();
+        let mut seen_vias: HashMap<String, String> = HashMap::new();
         if let Some(dv) = mobj.get("distributions") {
             let arr = dv
                 .as_array()
                 .ok_or_else(|| FeedError::new(format!("{}.distributions: must be an array", at)))?;
-            let mut seen_vias: HashMap<String, String> = HashMap::new();
             for (di, ditem) in arr.iter().enumerate() {
                 let dat = format!("{}.distributions[{}]", at, di);
                 let dobj = ditem
@@ -696,6 +757,7 @@ pub fn parse_and_validate_feed(
                     dobj,
                     &[
                         "via",
+                        "model_ids",
                         "announced",
                         "shutdown",
                         "date_precision",
@@ -728,6 +790,11 @@ pub fn parse_and_validate_feed(
                         dat, via, prev
                     )));
                 }
+
+                let d_model_ids = match dobj.get("model_ids") {
+                    Some(v) => check_channel_model_ids(v, &format!("{}.model_ids", dat))?,
+                    None => Vec::new(),
+                };
 
                 let d_announced = match dobj.get("announced") {
                     Some(v) => Some(check_date(v, &format!("{}.announced", dat))?.to_string()),
@@ -819,12 +886,65 @@ pub fn parse_and_validate_feed(
 
                 distributions.push(FeedDistribution {
                     via: via.to_string(),
+                    model_ids: d_model_ids,
                     announced: d_announced,
                     shutdown: d_shutdown,
                     date_precision: d_precision,
                     status: d_status,
                     source: d_source,
                 });
+            }
+        }
+
+        let mut external_ids = BTreeMap::new();
+        if let Some(ev) = mobj.get("external_ids") {
+            let ext_at = format!("{}.external_ids", at);
+            let eobj = ev
+                .as_object()
+                .ok_or_else(|| FeedError::new(format!("{}: must be an object", ext_at)))?;
+            if eobj.is_empty() {
+                return Err(FeedError::new(format!(
+                    "{}: must be a non-empty object",
+                    ext_at
+                )));
+            }
+            let mut ext_keys: Vec<&String> = eobj.keys().collect();
+            ext_keys.sort();
+            for channel in ext_keys {
+                let cpath = json_child_path(&ext_at, channel);
+                if channel.is_empty() {
+                    return Err(FeedError::new(format!(
+                        "{}: must be a non-empty string",
+                        cpath
+                    )));
+                }
+                if has_control_char(channel) {
+                    return Err(FeedError::new(format!(
+                        "{}: must not contain control characters",
+                        cpath
+                    )));
+                }
+                if channel.chars().map(char::len_utf16).sum::<usize>() > MAX_IDENTIFIER_LEN {
+                    return Err(FeedError::new(format!(
+                        "{}: must be at most {} characters",
+                        cpath, MAX_IDENTIFIER_LEN
+                    )));
+                }
+                let lower = channel.to_lowercase();
+                if lower == "publisher" || lower == "publisher-fallback" {
+                    return Err(FeedError::new(format!(
+                        "{}: must not use a reserved publisher clock name",
+                        cpath
+                    )));
+                }
+                if seen_vias.contains_key(channel) {
+                    return Err(FeedError::new(format!(
+                        "{}: duplicates distributor channel \"{}\" already listed in distributions",
+                        cpath, channel
+                    )));
+                }
+                let ids = check_channel_model_ids(eobj.get(channel).unwrap(), &cpath)?;
+                external_ids.insert(channel.clone(), ids);
             }
         }
 
@@ -839,6 +959,7 @@ pub fn parse_and_validate_feed(
             replacement_note,
             notes,
             source: model_source,
+            external_ids,
             distributions,
         });
     }

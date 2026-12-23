@@ -1,4 +1,4 @@
-# Weekly feed refresh - regenerates feeds/ from the live provider pages and the
+# Daily feed refresh - regenerates feeds/ from the live provider pages and the
 # AWS Bedrock, Google Vertex AI, and Azure Foundry lifecycle pages, updates the README freshness
 # line, and opens a PR with the semantic diff for human review. Never pushes to
 # main directly. PR reuse is ownership-checked and protected by an exact lease.
@@ -22,7 +22,7 @@ name: feed-refresh
 
 on:
   schedule:
-    - cron: '23 5 * * 1' # Monday 05:23 UTC
+    - cron: '23 5 * * *' # Daily 05:23 UTC
   workflow_dispatch:
 
 concurrency: feed-refresh
@@ -298,7 +298,7 @@ jobs:
               echo "PR #$reviewed_pr_number already has human review activity, so this refresh uses a new branch."
               echo
             fi
-            echo "Automated weekly refresh. Review the semantic diff - a broken parse reads as a nonsense diff, not silently wrong data."
+            echo "Automated daily refresh. Review the semantic diff - a broken parse reads as a nonsense diff, not silently wrong data."
             echo
             if [ "${{ steps.written.outputs.provider_changed }}" = "true" ] || grep -q '^## Source conflicts$' provider-write-diff.md; then cat provider-write-diff.md; echo; fi
             if [ "${{ steps.written.outputs.distributor_changed }}" = "true" ] || grep -q '^## Source conflicts$' distributor-write-diff.md; then cat distributor-write-diff.md; fi

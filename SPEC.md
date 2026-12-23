@@ -74,6 +74,7 @@ A feed is a JSON object with metadata and a `models` array. The JSON Schema is
 | `replacement_note` | no | Free-text migration guidance. |
 | `notes` | no | Context for people: structural differences, migration pitfalls. |
 | `distributions` | no | Lifecycles on other channels (Azure, Bedrock, Vertex). See below. |
+| `external_ids` | no | Channel-specific model IDs for gateways or indices without an independent retirement clock, such as `openrouter`. See below. |
 | `source` | no | URL for this entry's claims, when it differs from the feed's `source`. |
 
 Model dates (`announced`, `shutdown`) are calendar dates in UTC, because
@@ -145,6 +146,7 @@ Each distribution entry has:
 | Field | Required | Meaning |
 |---|---|---|
 | `via` | yes | The channel, for example `aws-bedrock`, `azure-ai-foundry`, or `vertex-ai`. |
+| `model_ids` | no | Exact model IDs used to invoke this model on this channel, such as Bedrock or Vertex IDs. |
 | `announced` | no | As for the model. |
 | `shutdown` | no | The date the channel stops serving the model. |
 | `date_precision` | no | As for the model. |
@@ -193,6 +195,32 @@ Notes on current distributors:
 - Azure's GA, Preview, and Legacy map to `active`, Deprecated to `legacy`, and
   Retired to `retired`. Azure's Legacy still allows new deployments.
 
+### Channel model IDs (`distributions[].model_ids` and `external_ids`)
+
+Distributors and model routers often use different wire IDs for the same model
+weights, such as `anthropic.claude-sonnet-4-20250514-v1:0` on Amazon Bedrock,
+`publishers/anthropic/models/claude-sonnet-4@20250514` on Vertex AI, or
+`anthropic/claude-sonnet-4` on OpenRouter.
+
+- Channels with their own retirement clock (`aws-bedrock`, `azure-ai-foundry`,
+  `vertex-ai`) list their wire IDs in `distributions[].model_ids`.
+- Channels without an independent retirement clock (such as routers or pricing
+  indices like `openrouter`) list their wire IDs in `models[].external_ids`, an
+  object mapping channel names to non-empty arrays of channel model IDs.
+  Keeping non-clock channels out of `distributions` avoids adding dateless
+  distribution entries that would suppress `publisher-fallback`.
+
+Each channel model ID in `distributions[].model_ids` or `external_ids` is a
+string of 1 to 256 characters that starts with a letter or digit and contains
+only ASCII letters, digits, `.`, `_`, `:`, `/`, `@`, and `-`. Each array is
+non-empty and contains no duplicate IDs.
+
+`external_ids`, when present, is a non-empty object. Its keys follow the same
+channel-name rules as `distributions[].via`: non-empty, at most 256 UTF-16 code
+units, no control characters, and not the reserved names `publisher` or
+`publisher-fallback` (under Unicode default lowercase mapping). A model may not
+name the same channel in both `external_ids` and `distributions[].via`.
+
 ## Notice policy
 
 A feed MAY state the publisher's minimum notice period:
@@ -240,7 +268,7 @@ character outside the Basic Multilingual Plane, such as an emoji, counts as two:
 
 | Field | At most |
 |---|---|
-| `publisher`, `via`, and model IDs | 256 |
+| `publisher`, `via`, `external_ids` keys, model IDs, and channel model IDs | 256 |
 | `note`, `notes`, `replacement_note` | 4096 |
 | every `source` URL | 4096 |
 | `generated` | 64 |
@@ -286,8 +314,10 @@ tools load a feed:
 - A model has at most one distribution entry for each `via`.
 - A dated entry has a `source`. A model can use its own or the feed's. A
   distribution entry can use its own, the model's, or the feed's.
-- `publisher` and `publisher-fallback` aren't valid `via` values, compared as
-  described under [`distributions`](#distributions).
+- `publisher` and `publisher-fallback` aren't valid `via` or `external_ids`
+  channel names, compared as described under [`distributions`](#distributions).
+- A model does not declare the same channel in both `external_ids` and
+  `distributions[].via`.
 - A `source` parses as a URL under the WHATWG URL Standard. The schema checks
   only the scheme. `https://example.com/a b` is valid, because the parser
   encodes the space; `https://example.com:99999/` is not, because the port is

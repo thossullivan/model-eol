@@ -172,6 +172,15 @@ const parityRejects = [
   ['a retired tentative distribution', (_, __, d) => { Object.assign(d, { date_precision: 'tentative', shutdown: '2027-06-01', status: 'retired' }) }, '$.models[0].distributions[0]', 'models[0].distributions[0].status'],
   ['an unsafe min_notice_days', feed => { feed.policy = { min_notice_days: 9007199254740992, source: 'https://example.test/policy' } }, '$.policy.min_notice_days', 'policy.min_notice_days'],
   ['a 65-character generated', feed => { feed.generated = `2026-08-18T00:00:00.${'0'.repeat(44)}Z` }, '$.generated', 'generated'],
+  ['an empty distribution model_ids array', (_, __, d) => { d.model_ids = [] }, '$.models[0].distributions[0].model_ids', 'models[0].distributions[0].model_ids'],
+  ['a duplicate distribution model_ids entry', (_, __, d) => { d.model_ids = ['vendor.m-v1:0', 'vendor.m-v1:0'] }, '$.models[0].distributions[0].model_ids[1]', 'models[0].distributions[0].model_ids[1]'],
+  ['an invalid distribution channel model ID with space', (_, __, d) => { d.model_ids = ['vendor m'] }, '$.models[0].distributions[0].model_ids[0]', 'models[0].distributions[0].model_ids[0]'],
+  ['an empty external_ids object', (_, model) => { model.external_ids = {} }, '$.models[0].external_ids', 'models[0].external_ids'],
+  ['an empty external_ids channel key', (_, model) => { model.external_ids = { '': ['vendor/m'] } }, '$.models[0].external_ids[""]', 'models[0].external_ids[""]'],
+  ['an external_ids channel key with control character', (_, model) => { model.external_ids = { 'open\nrouter': ['vendor/m'] } }, '$.models[0].external_ids["open\\nrouter"]', 'models[0].external_ids["open\\nrouter"]'],
+  ['an empty external_ids array', (_, model) => { model.external_ids = { openrouter: [] } }, '$.models[0].external_ids.openrouter', 'models[0].external_ids.openrouter'],
+  ['a duplicate external_ids entry', (_, model) => { model.external_ids = { openrouter: ['vendor/m:beta', 'vendor/m:beta'] } }, '$.models[0].external_ids.openrouter[1]', 'models[0].external_ids.openrouter[1]'],
+  ['an invalid external_ids channel model ID starting with slash', (_, model) => { model.external_ids = { openrouter: ['/vendor/m'] } }, '$.models[0].external_ids.openrouter[0]', 'models[0].external_ids.openrouter[0]'],
 ]
 for (const [label, mutate, schemaPath, codePath] of parityRejects) {
   const feed = parityFeed(mutate)
@@ -190,6 +199,10 @@ const parityAccepts = [
   ['a retired exact distribution', (_, __, d) => { Object.assign(d, { date_precision: 'exact', shutdown: '2026-07-01', status: 'retired' }) }],
   ['the largest safe min_notice_days', feed => { feed.policy = { min_notice_days: 9007199254740991, source: 'https://example.test/policy' } }],
   ['a 64-character generated', feed => { feed.generated = `2026-08-18T00:00:00.${'0'.repeat(43)}Z` }],
+  ['distribution model_ids and external_ids', (_, model, d) => {
+    d.model_ids = ['vendor.parity-model-v1:0', 'publishers/vendor/models/parity-model@20260818']
+    model.external_ids = { openrouter: ['vendor/parity-model', 'vendor/parity-model:beta'] }
+  }],
 ]
 for (const [label, mutate] of parityAccepts) {
   const feed = parityFeed(mutate)
@@ -240,7 +253,13 @@ for (const via of ['publisher', 'Publisher-Fallback', 'PUBLISHER', kelvinFallbac
   const feed = parityFeed((_, __, d) => { d.via = via })
   assert.deepEqual(validateJsonSchema(feed, catalog.byType.get('feed')), [], `the portable feed schema leaves reserved via ${JSON.stringify(via)} to the runtime validator`)
   assert(validateFeed(feed).some(error => error.path === 'models[0].distributions[0].via' && error.message.includes('reserved')), `the runtime feed validator rejects reserved via ${JSON.stringify(via)}`)
+  const extFeed = parityFeed((_, model) => { model.external_ids = { [via]: ['vendor/parity-model'] } })
+  assert.deepEqual(validateJsonSchema(extFeed, catalog.byType.get('feed')), [], `the portable feed schema leaves reserved external_ids channel ${JSON.stringify(via)} to the runtime validator`)
+  assert(validateFeed(extFeed).some(error => error.message.includes('reserved')), `the runtime feed validator rejects reserved external_ids channel ${JSON.stringify(via)}`)
 }
+const overlappingExternalChannel = parityFeed((_, model) => { model.external_ids = { 'parity-cloud': ['vendor/parity-model'] } })
+assert.deepEqual(validateJsonSchema(overlappingExternalChannel, catalog.byType.get('feed')), [], 'the portable feed schema leaves external_ids/distribution channel overlap to the runtime validator')
+assert(validateFeed(overlappingExternalChannel).some(error => error.message.includes('duplicates distributor channel')), 'the runtime feed validator rejects an external_ids channel already present in distributions')
 const parityRoundTwoRejects = [
   ['a repeated alias in one array', (_, model) => { model.aliases = ['parity-alias', 'parity-alias'] }, '$.models[0].aliases[1]', 'models[0].aliases[1]'],
 ]

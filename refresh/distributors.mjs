@@ -1400,7 +1400,9 @@ export function normalizeBedrockId(value) {
   const input = value.trim()
   const separator = input.indexOf('.')
   const withoutProvider = separator > 0 ? input.slice(separator + 1) : input
-  const normalized = withoutProvider.replace(/(?:-v\d+(?::\d+)?|:\d+)$/i, '')
+  const normalized = /^amazon\.titan-/i.test(input)
+    ? withoutProvider.replace(/:\d+$/i, '')
+    : withoutProvider.replace(/(?:-v\d+(?::\d+)?|:\d+)$/i, '')
   if (!normalized) throw new Error(`Bedrock model id has no publisher portion: ${value}`)
   return normalized
 }
@@ -1671,6 +1673,79 @@ export function mergeDistributions(feeds, {
     unconfirmedDistributions,
     conflicts,
   }
+}
+
+// Materialize first-party Amazon models from Bedrock records into amazon.json before distributor merge.
+export function materializeAmazonBedrockModels(amazonFeed, records = []) {
+  if (!Array.isArray(records)) throw new Error('aws-bedrock merge records must be an array')
+  const next = clone(amazonFeed)
+  if (!Array.isArray(next.models)) next.models = []
+  const byIdentity = new Map()
+  for (const model of next.models) {
+    for (const key of [model.id, ...(model.aliases ?? [])]) {
+      if (!key) continue
+      const previous = byIdentity.get(key)
+      if (previous && previous !== model) {
+        throw new Error(`amazon feed has an ambiguous id or alias: ${key}`)
+      }
+      byIdentity.set(key, model)
+    }
+  }
+
+  const grouped = new Map()
+  for (const raw of records) {
+    const record = recordForMerge(raw, 'aws-bedrock')
+    if (record.expectedPublisher !== 'amazon') continue
+    const id = record.normalizedId
+    if (!id || !MODEL_ID_PATTERN.test(id)) continue
+    const recordSource = raw.source ?? BEDROCK_LIFECYCLE_URL
+    try {
+      new URL(recordSource)
+    } catch {
+      throw new Error(`aws-bedrock record ${record.sourceId} source is not a URL: ${recordSource}`)
+    }
+    const target = byIdentity.get(id)
+    const key = target ? target.id : id
+    const entry = grouped.get(key) ?? { target, id: key, legacy: [], other: [] }
+    const tier = recordSource === BEDROCK_LIFECYCLE_URL ? entry.legacy : entry.other
+    const priorRecord = tier[0]
+    if (priorRecord && !sameLifecycle(priorRecord, record)) {
+      throw new Error(`aws-bedrock records ${priorRecord.sourceId} and ${record.sourceId} map to ${key} with conflicting lifecycle data`)
+    }
+    tier.push({ ...record, source: recordSource })
+    grouped.set(key, entry)
+  }
+
+  for (const { target, id, legacy, other } of grouped.values()) {
+    const winning = legacy[0] ?? other[0]
+    const hasLifecycle = Boolean(winning.status && winning.status !== 'active' && (winning.announced || winning.shutdown))
+    if (!target) {
+      const entry = { id }
+      if (hasLifecycle) {
+        if (winning.announced !== undefined) entry.announced = winning.announced
+        if (winning.shutdown !== undefined) entry.shutdown = winning.shutdown
+        if (winning.date_precision !== undefined) entry.date_precision = winning.date_precision
+        entry.source = winning.source
+      }
+      next.models.push(entry)
+      byIdentity.set(id, entry)
+      continue
+    }
+    if (!hasLifecycle) continue
+    const changed =
+      target.announced !== winning.announced ||
+      target.shutdown !== winning.shutdown ||
+      target.date_precision !== winning.date_precision
+    if (!changed) continue
+    if (winning.announced !== undefined) target.announced = winning.announced
+    else delete target.announced
+    if (winning.shutdown !== undefined) target.shutdown = winning.shutdown
+    else delete target.shutdown
+    if (winning.date_precision !== undefined) target.date_precision = winning.date_precision
+    else delete target.date_precision
+    target.source = winning.source
+  }
+  return next
 }
 
 export function mergeBedrockDistributions(feeds, options = {}) {

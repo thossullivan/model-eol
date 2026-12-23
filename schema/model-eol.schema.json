@@ -30,6 +30,14 @@
     "isoDate": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])$" },
     "text": { "type": "string", "maxLength": 4096, "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$" },
     "url": { "type": "string", "maxLength": 4096, "format": "uri", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?:[^\u0000-\u001f\u007f-\u009f]*$" },
+    "channelName": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$" },
+    "channelModelId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$" },
+    "channelModelIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/channelModelId" }
+    },
     "model": {
       "type": "object",
       "required": ["id"],
@@ -53,13 +61,20 @@
         "replacement_note": { "$ref": "#/definitions/text" },
         "notes": { "$ref": "#/definitions/text" },
         "source": { "$ref": "#/definitions/url" },
+        "external_ids": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/definitions/channelName" },
+          "additionalProperties": { "$ref": "#/definitions/channelModelIds" }
+        },
         "distributions": {
           "type": "array",
           "items": {
             "type": "object",
             "required": ["via"],
             "properties": {
-              "via": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$" },
+              "via": { "$ref": "#/definitions/channelName" },
+              "model_ids": { "$ref": "#/definitions/channelModelIds" },
               "announced": { "$ref": "#/definitions/isoDate" },
               "shutdown": { "$ref": "#/definitions/isoDate" },
               "date_precision": { "enum": ["exact", "earliest", "tentative"] },

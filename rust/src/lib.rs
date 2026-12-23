@@ -186,9 +186,70 @@ mod tests {
             r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","source":"https://e.invalid","models":[{"id":"a","shutdown":"2026-07-01","date_precision":"tentative","announced":"2026-06-01"}]}"#,
             r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","replacement":"missing"}]}"#,
             r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","distributions":[{"via":"PUBLISHER"}]}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","distributions":[{"via":"publisher-fallbac\u212a"}]}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","distributions":[{"via":"aws-bedrock","model_ids":[]}]}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","distributions":[{"via":"aws-bedrock","model_ids":["dup","dup"]}]}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","distributions":[{"via":"aws-bedrock","model_ids":["bad id"]}]}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{}}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"publisher":["x/y"]}}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"publisher-fallbac\u212a":["x/y"]}}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"aws-bedrock":["amazon.a-v1:0"]},"distributions":[{"via":"aws-bedrock"}]}]}"#,
+            r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"openrouter":["openai/a","openai/a"]}}]}"#,
         ];
         for raw in bad_cases {
             assert!(parse_and_validate_feed(raw, None, false).is_err(), "expected error for {}", raw);
         }
+
+        let path_cases = [
+            (
+                r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"openrouter":["openai/a","openai/a"]}}]}"#,
+                "models[0].external_ids.openrouter[1]: duplicate channel model ID \"openai/a\" also used at models[0].external_ids.openrouter[0]",
+            ),
+            (
+                r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"together-ai":[]}}]}"#,
+                "models[0].external_ids[\"together-ai\"]: must be a non-empty array",
+            ),
+            (
+                r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"open\u0000router":["x/y"]}}]}"#,
+                "models[0].external_ids[\"open\\u0000router\"]: must not contain control characters",
+            ),
+            (
+                r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"open\nrouter":["x/y"]}}]}"#,
+                "models[0].external_ids[\"open\\nrouter\"]: must not contain control characters",
+            ),
+            (
+                r#"{"spec":"model-eol/0.1","publisher":"x","generated":"2026-06-01T00:00:00Z","models":[{"id":"a","external_ids":{"open\u0085router":["x/y"]}}]}"#,
+                "models[0].external_ids[\"open\u{0085}router\"]: must not contain control characters",
+            ),
+        ];
+        for (raw, expected) in path_cases {
+            let err = parse_and_validate_feed(raw, None, false).unwrap_err();
+            assert_eq!(err.message, expected);
+        }
+
+        let valid_cross_channel = r#"{
+            "spec": "model-eol/0.1",
+            "publisher": "anthropic",
+            "generated": "2026-06-01T00:00:00Z",
+            "source": "https://example.invalid/deprecations",
+            "models": [{
+                "id": "claude-sonnet-4-20250514",
+                "external_ids": {
+                    "openrouter": ["anthropic/claude-sonnet-4", "anthropic/claude-sonnet-4:beta"]
+                },
+                "distributions": [{
+                    "via": "aws-bedrock",
+                    "model_ids": ["anthropic.claude-sonnet-4-20250514-v1:0", "us.anthropic.claude-sonnet-4-20250514-v1:0"],
+                    "status": "active"
+                }, {
+                    "via": "vertex-ai",
+                    "model_ids": ["publishers/anthropic/models/claude-sonnet-4@20250514"]
+                }]
+            }]
+        }"#;
+        let parsed = parse_and_validate_feed(valid_cross_channel, None, false).unwrap();
+        assert_eq!(parsed.models[0].distributions[0].model_ids.len(), 2);
+        assert_eq!(parsed.models[0].distributions[1].model_ids, vec!["publishers/anthropic/models/claude-sonnet-4@20250514"]);
+        assert_eq!(parsed.models[0].external_ids.get("openrouter").unwrap().len(), 2);
     }
 }

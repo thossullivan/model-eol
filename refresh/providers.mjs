@@ -1636,6 +1636,111 @@ function recordMistralCompactRow({ model, versionText, apiHtml, deprecationText,
   if (!previous) records.set(id, record)
 }
 
+const MISTRAL_ACTIVE_BULLET_PREFIX = /^-\s+\[[^\]]+\]\(\/(?:llms\/)?models\/[^)\s]+\)\s+\(/
+
+function extractMistralActiveBulletMeta(line) {
+  const match = line.match(MISTRAL_ACTIVE_BULLET_PREFIX)
+  if (!match) return undefined
+  let depth = 1
+  let inCode = false
+  for (let index = match[0].length; index < line.length; index++) {
+    const char = line[index]
+    if (char === '`') {
+      inCode = !inCode
+      continue
+    }
+    if (inCode) continue
+    if (char === '(') depth++
+    else if (char === ')' && --depth === 0) return line.slice(match[0].length, index)
+  }
+  return undefined
+}
+
+function revokeMistralAlias(byId, ownerOfAlias, id) {
+  const priorOwnerId = ownerOfAlias.get(id)
+  if (!priorOwnerId || priorOwnerId === id) return
+  const priorOwner = byId.get(priorOwnerId)
+  if (priorOwner) priorOwner.aliases = priorOwner.aliases.filter(value => value !== id)
+  ownerOfAlias.delete(id)
+}
+
+function extractMistralActiveFromBullets(markdown, deprecatedIds) {
+  const byId = new Map()
+  const ownerOfAlias = new Map()
+  let deprecatedHeadingLevel = null
+  for (const rawLine of stripFencedCodeBlocks(stripComments(markdown)).split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    const heading = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/)
+    if (heading) {
+      const level = heading[1].length
+      if (deprecatedHeadingLevel !== null && level <= deprecatedHeadingLevel) {
+        deprecatedHeadingLevel = null
+      }
+      if (deprecatedHeadingLevel === null && /deprecat|retir/i.test(heading[2])) {
+        deprecatedHeadingLevel = level
+      }
+      continue
+    }
+    if (deprecatedHeadingLevel !== null) continue
+    const meta = extractMistralActiveBulletMeta(trimmed)
+    if (meta === undefined) continue
+    const codes = [...meta.matchAll(/`([^`]+)`/g)].map(match => match[1].trim()).filter(Boolean)
+    if (!codes.length) continue
+    for (const code of codes) {
+      if (!MODEL_ID_PATTERN.test(code)) {
+        throw new Error(`mistral active model bullet has invalid model id: ${code}`)
+      }
+    }
+    const id = codes.find(code => !/-latest$/i.test(code))
+    if (!id || deprecatedIds.has(id)) continue
+    revokeMistralAlias(byId, ownerOfAlias, id)
+    const aliases = [...new Set(codes.filter(code => code !== id && !deprecatedIds.has(code)))]
+    const existing = byId.get(id)
+    if (existing) {
+      for (const alias of aliases) {
+        if (byId.has(alias)) continue
+        if (ownerOfAlias.has(alias) && ownerOfAlias.get(alias) !== id) continue
+        if (!existing.aliases.includes(alias)) existing.aliases.push(alias)
+        ownerOfAlias.set(alias, id)
+      }
+      continue
+    }
+    const keptAliases = []
+    for (const alias of aliases) {
+      if (byId.has(alias) || (ownerOfAlias.has(alias) && ownerOfAlias.get(alias) !== id)) continue
+      ownerOfAlias.set(alias, id)
+      keptAliases.push(alias)
+    }
+    byId.set(id, { id, aliases: keptAliases })
+  }
+  return { byId, ownerOfAlias }
+}
+
+/** Extract active Mistral models and aliases from docs.mistral.ai/models.md bullets and overview tables. */
+export function parseMistralActiveModelsMarkdown(markdown, deprecatedIds = new Set()) {
+  if (typeof markdown !== 'string' || !markdown.trim() || isHtmlBody(markdown)) return []
+  const excluded = deprecatedIds instanceof Set ? deprecatedIds : new Set(deprecatedIds)
+  const { byId: activeById, ownerOfAlias } = extractMistralActiveFromBullets(markdown, excluded)
+  for (const table of markdownPipeTables(markdown)) {
+    if (mistralTableKind(table) !== 'overview') continue
+    for (const cells of table.rows) {
+      const status = markdownCellPlainText(cells[2])
+      if (/deprecat|retire/i.test(status)) continue
+      const apiId = markdownCellPlainText(cells[1])
+      if (MISTRAL_NONE.has(apiId)) continue
+      if (!MODEL_ID_PATTERN.test(apiId)) {
+        throw new Error(`mistral overview table has invalid model id: ${apiId}`)
+      }
+      if (/-latest$/i.test(apiId) || excluded.has(apiId) || activeById.has(apiId)) continue
+      revokeMistralAlias(activeById, ownerOfAlias, apiId)
+      activeById.set(apiId, { id: apiId, aliases: [] })
+    }
+  }
+  const models = [...activeById.values()]
+  identityIndex(models)
+  return models
+}
+
 /** Parse the Markdown copy of Mistral's models page; records cite sourceUrl, the human page. */
 export function parseMistralDeprecationsMarkdown(markdown, sourceUrl = PROVIDERS.mistral.deprecationsUrl, { now = new Date() } = {}) {
   if (typeof markdown !== 'string' || !markdown.trim()) throw new Error('mistral deprecations page is empty')
@@ -2892,8 +2997,9 @@ export function mergeFeed(committed, { deprecations = [], currentIds = null, cur
     for (const alias of model.aliases ?? []) {
       if (alias === model.id) continue
       const owner = locate(alias)
+      const aliasSource = provider.publisher === 'anthropic' || currentIds === null ? 'model page' : 'endpoint'
       if (committedIds.has(alias) || (owner && owner !== target && owner.id === alias)) {
-        throw new Error(`${provider.publisher === 'anthropic' ? 'model page' : 'endpoint'} alias ${alias} for ${model.id} conflicts with a canonical model id`)
+        throw new Error(`${aliasSource} alias ${alias} for ${model.id} conflicts with a canonical model id`)
       }
       if (owner && owner !== target) {
         owner.aliases = owner.aliases.filter(value => value !== alias)
@@ -3090,9 +3196,14 @@ export async function loadProviderSources(config, options = {}) {
   }
   const markdownFixture = fixtures ? findFixture(fixtures, config.publisher, 'deprecations') : undefined
   const markdownUrl = config.deprecationsFetchUrl ?? config.deprecationsUrl
+  let mistralMarkdownBody
   const markdown = {
     url: markdownFixture ?? markdownUrl,
-    load: async () => markdownFixture ? readFixture(markdownFixture, 'deprecations') : fetchBody(markdownUrl, {}, config.publisher, fetchImpl),
+    load: async () => {
+      const body = markdownFixture ? readFixture(markdownFixture, 'deprecations') : await fetchBody(markdownUrl, {}, config.publisher, fetchImpl)
+      if (config.publisher === 'mistral') mistralMarkdownBody = body
+      return body
+    },
     parse: body => parsers.markdown(body, config.deprecationsUrl, parseOptions),
   }
   const pageFixture = fixtures ? optionalFixture(fixtures, config.publisher, 'deprecationsPage') : undefined
@@ -3114,6 +3225,10 @@ export async function loadProviderSources(config, options = {}) {
     notice(`notice: ${config.publisher} models endpoint flags ${id} as deprecated without a dated announcement`)
   }
   if (config.publisher === 'anthropic') currentModels = await loadAnthropicModelPages(config, { fixtures, fetchImpl })
+  if (config.publisher === 'mistral' && currentIds === null && representations.representation === 'markdown' && mistralMarkdownBody !== undefined) {
+    const deprecatedModelIds = new Set(deprecations.flatMap(record => [record.id, ...(record.aliases ?? [])]))
+    currentModels = parseMistralActiveModelsMarkdown(mistralMarkdownBody, deprecatedModelIds)
+  }
   const sourceConflicts = [...representations.conflicts]
   if (crossCheckFailure) {
     notice(`warning: anthropic models API cross-check failed: ${crossCheckFailure}`)

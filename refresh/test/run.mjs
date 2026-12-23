@@ -19,6 +19,7 @@ import {
   AZURE_PUBLISHER_BY_SECTION,
   VERTEX_MODEL_VERSIONS_URL,
   loadDistributorSource,
+  materializeAmazonBedrockModels,
   mergeBedrockDistributions,
   mergeBedrockSources,
   mergeDistributions,
@@ -55,6 +56,7 @@ import {
   googleMarkdownToHtml,
   findFixture,
   parseGoogleModels,
+  parseMistralActiveModelsMarkdown,
   parseMistralDeprecationsMarkdown,
   cohereMarkdownToHtml,
   parseCohereDeprecations,
@@ -3924,8 +3926,7 @@ const bedrockCheck = run(['--distributor', 'aws-bedrock', '--check', '--fixtures
 assert(bedrockCheck.code === 0 || bedrockCheck.code === 3, 'Bedrock --check exits 0 or 3 depending on committed feed state, never a failure')
 assert(bedrockCheck.out.includes('## Distribution changes'), 'Bedrock --check renders the Distribution changes section')
 assert(bedrockCheck.out.includes('no publisher feed'), 'Bedrock --check reports unmatched models (moved-EOL rendering is covered by the merge unit tests)')
-assert(['canvas', 'reel', 'premier', 'sonic'].every(name => !bedrockCheck.out.includes(`normalized id \`nova-${name}\``)), 'Bedrock --check keeps the existing Nova models bound')
-assert(bedrockCheck.out.includes('normalized id `nova-lite`'), 'Bedrock --check reports card-only Nova Lite as unmatched')
+assert(['canvas', 'reel', 'premier', 'sonic', 'lite'].every(name => !bedrockCheck.out.includes(`normalized id \`nova-${name}\``)), 'Bedrock --check binds existing and card-only Amazon Nova models')
 assert(bedrockCheck.out.includes('## Model cards without lifecycle fields') && bedrockCheck.out.includes('no day-precision date'), 'Bedrock --check renders skipped model cards in stdout')
 
 const vertexCheck = run(['--distributor', 'vertex-ai', '--check', '--fixtures', fixtures])
@@ -5742,6 +5743,171 @@ reviewTest('P4: a Cohere list whose bullet character changes is two lists in GFM
 })
 reviewTest('P1 for Cohere: a heading inside a list item stops the run', () => {
   strictAssert.throws(() => reviewCohere(`${reviewCohereRetirement('* `embed-english-v2.0`\n')}\n* ### 2026-05-01: Something\n\n### 2024-12-02: Rerank v2.0\n\n${reviewCohereTable}| 2025-04-30 | \`rerank-english-v2.0\` | \`rerank-v3.5\` |\n`), /heading inside a list item/)
+})
+
+reviewTest('Mistral active models markdown parser extracts bullet models, deduplicates aliases, skips deprecated sections, and refuses invalid IDs', () => {
+  const sample = [
+    '## Featured',
+    '- [Mistral Large 4](/models/mistral-large-4-0.md) (v26.10 · `mistral-large-4`, `mistral-large-4-0`, `mistral-large-latest` · 1M context): Flagship.',
+    '- [Mistral Preview](/llms/models/mistral-preview/llms.txt) (v26.03 (Preview) · `mistral-preview-2603`, `mistral-preview-latest` · 128k context): Nested parens and llms link.',
+    '## Generalist',
+    '- [Mistral Large 4](/models/mistral-large-4-0.md) (v26.10 · `mistral-large-4`, `mistral-large-latest` · 1M context): Repeated in category.',
+    '- [Mistral Small 4](/models/mistral-small-4-0.md) (v26.03 · `mistral-small-2603`, `mistral-small-latest` · 256k context): Small.',
+    '- [Already Deprecated](/models/old.md) (v25.01 · `mistral-old-2501`, `mistral-old-latest`): Deprecated.',
+    '````md',
+    '```',
+    '- [Fenced Model](/models/fenced.md) (v26.01 · `mistral-fenced-2601`): Inside 4-backtick fence after 3-backtick line.',
+    '````',
+    '~~~',
+    '- [Tilde Fenced](/models/tilde.md) (v26.01 · `mistral-tilde-2601`): Inside tilde fence.',
+    '~~~',
+    '## Deprecated & retired models',
+    '- [Retired Bullet](/models/retired.md) (v24.01 · `mistral-retired-2401`): Ignored under deprecated heading.',
+    '### Audio models',
+    '- [Retired Child](/models/retired-child.md) (v24.02 · `mistral-retired-child-2402`): Stays inside deprecated section under h3.',
+    '#### 2024 wave',
+    '- [Retired Grandchild](/models/retired-grandchild.md) (v24.03 · `mistral-retired-grandchild-2403`): Stays inside deprecated section under h4.',
+    '## Specialist models',
+    '- [Codestral](/llms/models/codestral-26-01/llms.txt) (v26.01 · `codestral-2601`, `codestral-latest`): Sibling h2 exits deprecated section.',
+  ].join('\n')
+  strictAssert.deepEqual(
+    parseMistralActiveModelsMarkdown(sample, new Set(['mistral-old-2501'])),
+    [
+      { id: 'mistral-large-4', aliases: ['mistral-large-4-0', 'mistral-large-latest'] },
+      { id: 'mistral-preview-2603', aliases: ['mistral-preview-latest'] },
+      { id: 'mistral-small-2603', aliases: ['mistral-small-latest'] },
+      { id: 'codestral-2601', aliases: ['codestral-latest'] },
+    ],
+  )
+  const collisionSample = [
+    '## Models',
+    '- [Model A](/models/a.md) (`model-a`, `model-b`, `model-c`): Lists model-b and model-c before they appear as canonical.',
+    '- [Model B](/models/b.md) (`model-b`, `model-b-latest`): Claims model-b as canonical.',
+    '- [Model A](/models/a.md) (`model-a`, `model-b`, `model-a-latest`): Repeated bullet must not re-attach canonical model-b.',
+    '',
+    '| Model | API name | Status | Context | Summary |',
+    '| --- | --- | --- | --- | --- |',
+    '| [Model C](/models/c.md) | `model-c` | GA | 128k | Overview row claims model-c as canonical. |',
+    '| [No API](/models/no-api.md) | - | Preview | 32k | Dash placeholder skipped. |',
+  ].join('\n')
+  strictAssert.deepEqual(
+    parseMistralActiveModelsMarkdown(collisionSample),
+    [
+      { id: 'model-a', aliases: ['model-a-latest'] },
+      { id: 'model-b', aliases: ['model-b-latest'] },
+      { id: 'model-c', aliases: [] },
+    ],
+  )
+  strictAssert.throws(
+    () => parseMistralActiveModelsMarkdown('- [Bad](/models/bad.md) (`bad id with spaces`): Invalid.'),
+    /invalid model id/,
+  )
+  strictAssert.throws(
+    () => parseMistralActiveModelsMarkdown([
+      '| Model | API name | Status | Context | Summary |',
+      '| --- | --- | --- | --- | --- |',
+      '| [Bad](/models/bad.md) | `bad/model id` | GA | 128k | Invalid overview API ID. |',
+    ].join('\n')),
+    /mistral overview table has invalid model id: bad\/model id/,
+  )
+  const keylessMistralSeed = {
+    spec: 'model-eol/0.1',
+    publisher: 'mistral',
+    generated: '2026-09-08T00:00:00Z',
+    source: PROVIDERS.mistral.deprecationsUrl,
+    models: [{ id: 'mistral-large-latest' }],
+  }
+  strictAssert.throws(
+    () => mergeFeed(keylessMistralSeed, {
+      currentIds: null,
+      currentModels: [{ id: 'mistral-large-4', aliases: ['mistral-large-latest'] }],
+      provider: PROVIDERS.mistral,
+      notice: () => {},
+    }),
+    /model page alias mistral-large-latest for mistral-large-4 conflicts with a canonical model id/,
+  )
+})
+
+reviewTest('Bedrock normalizes Titan models distinctly and materializes/updates Amazon models in amazon.json', () => {
+  strictAssert.equal(normalizeBedrockId('amazon.titan-embed-text-v1'), 'titan-embed-text-v1')
+  strictAssert.equal(normalizeBedrockId('amazon.titan-embed-text-v2:0'), 'titan-embed-text-v2')
+  strictAssert.equal(normalizeBedrockId('amazon.titan-image-generator-v1'), 'titan-image-generator-v1')
+  strictAssert.equal(normalizeBedrockId('amazon.titan-image-generator-v1:0'), 'titan-image-generator-v1')
+  strictAssert.equal(normalizeBedrockId('amazon.titan-image-generator-v2:0'), 'titan-image-generator-v2')
+  strictAssert.equal(normalizeBedrockId('amazon.titan-text-express-v1'), 'titan-text-express-v1')
+  strictAssert.equal(normalizeBedrockId('amazon.nova-2-lite-v1:0'), 'nova-2-lite')
+
+  const novaLiteCardUrl = 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html'
+  const novaLiteCardMarkdown = fs.readFileSync(path.join(fixtures, 'bedrock-model-cards', 'model-card-amazon-nova-lite.md'), 'utf8')
+  const novaLiteCardRecords = parseBedrockModelCardMarkdown(novaLiteCardMarkdown, novaLiteCardUrl).records
+  const baseAmazon = {
+    spec: 'model-eol/0.1',
+    publisher: 'amazon',
+    generated: '2026-08-18T00:00:00Z',
+    source: BEDROCK_LIFECYCLE_URL,
+    models: [
+      { id: 'nova-canvas', announced: '2026-03-30', shutdown: '2026-09-30', source: BEDROCK_LIFECYCLE_URL },
+      { id: 'nova-premier', announced: '2026-03-13', shutdown: '2026-09-14', source: BEDROCK_LIFECYCLE_URL },
+      { id: 'nova-active-to-legacy' },
+    ],
+  }
+  const cardFirstRecords = [
+    ...novaLiteCardRecords,
+    { bedrockId: 'amazon.nova-canvas-v1:0', status: 'legacy', legacy: '2026-03-30', eol: '2026-12-31', source: BEDROCK_LIFECYCLE_URL },
+    { bedrockId: 'amazon.nova-active-to-legacy-v1:0', status: 'active', shutdown: '2027-06-01', date_precision: 'tentative', source: 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-active.html' },
+    { bedrockId: 'amazon.nova-active-to-legacy-v1:1', status: 'legacy', legacy: '2026-05-01', eol: '2026-11-01', source: BEDROCK_LIFECYCLE_URL },
+    { bedrockId: 'amazon.titan-image-generator-v1', status: 'legacy', legacy: '2026-01-01', eol: '2026-06-01', source: BEDROCK_LIFECYCLE_URL },
+    { bedrockId: 'amazon.titan-image-generator-v2:0', status: 'active', shutdown: '2027-04-30', date_precision: 'tentative', source: 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-titan-image-v2.html' },
+    { bedrockId: 'amazon.titan-embed-text-v1', status: 'active', shutdown: '2024-11-29', date_precision: 'tentative', source: 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-titan-embed-text-v1.html' },
+    { bedrockId: 'amazon.titan-embed-text-v2:0', status: 'active', shutdown: '2025-04-30', date_precision: 'tentative', source: 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-titan-embed-text-v2.html' },
+    { bedrockId: 'amazon.nova-retired-v1:0', status: 'active', shutdown: '2027-08-01', date_precision: 'tentative', source: 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-retired.html' },
+    { bedrockId: 'amazon.nova-retired-v1:0', status: 'legacy', legacy: '2026-05-01', eol: '2026-11-01', source: BEDROCK_LIFECYCLE_URL },
+    { bedrockId: 'amazon.nova-lite-v1:0:300k', status: 'active', shutdown: '2026-12-05', date_precision: 'tentative', source: novaLiteCardUrl },
+    { bedrockId: 'amazon.titan-embed-text-v1:2:8k', status: 'active', shutdown: '2026-12-05', date_precision: 'tentative', source: novaLiteCardUrl },
+    { bedrockId: 'cohere.embed-v4:0', status: 'active', shutdown: '2027-01-01', date_precision: 'tentative', source: BEDROCK_LIFECYCLE_URL },
+  ]
+  const materialized = materializeAmazonBedrockModels(baseAmazon, cardFirstRecords)
+  strictAssert.deepEqual(
+    materialized.models.map(model => model.id),
+    ['nova-canvas', 'nova-premier', 'nova-active-to-legacy', 'nova-lite', 'titan-image-generator-v1', 'titan-image-generator-v2', 'titan-embed-text-v1', 'titan-embed-text-v2', 'nova-retired'],
+  )
+  strictAssert.equal(materialized.models.find(m => m.id === 'nova-lite').shutdown, undefined)
+  strictAssert.equal(materialized.models.find(m => m.id === 'nova-canvas').shutdown, '2026-12-31')
+  strictAssert.equal(materialized.models.find(m => m.id === 'nova-premier').shutdown, '2026-09-14')
+  strictAssert.equal(materialized.models.find(m => m.id === 'nova-active-to-legacy').announced, '2026-05-01')
+  strictAssert.equal(materialized.models.find(m => m.id === 'nova-active-to-legacy').shutdown, '2026-11-01')
+  strictAssert.equal(materialized.models.find(m => m.id === 'nova-active-to-legacy').source, BEDROCK_LIFECYCLE_URL)
+  strictAssert.equal(materialized.models.find(m => m.id === 'nova-retired').shutdown, '2026-11-01')
+  strictAssert.equal(materialized.models.find(m => m.id === 'titan-image-generator-v1').shutdown, '2026-06-01')
+  strictAssert.equal(materialized.models.find(m => m.id === 'titan-image-generator-v2').shutdown, undefined)
+  const mergedAmazon = mergeDistributions([materialized], { records: cardFirstRecords, via: 'aws-bedrock', sourceUrl: BEDROCK_LIFECYCLE_URL })
+  strictAssert.equal(mergedAmazon.feeds[0].models.find(m => m.id === 'nova-lite').distributions[0].shutdown, '2025-12-05')
+  strictAssert.equal(mergedAmazon.feeds[0].models.find(m => m.id === 'titan-image-generator-v1').distributions[0].shutdown, '2026-06-01')
+  strictAssert.equal(mergedAmazon.feeds[0].models.find(m => m.id === 'titan-image-generator-v2').distributions[0].shutdown, '2027-04-30')
+  strictAssert.deepEqual(
+    mergedAmazon.noPublisherFeed.map(item => item.bedrockId),
+    ['amazon.nova-lite-v1:0:300k', 'amazon.titan-embed-text-v1:2:8k', 'cohere.embed-v4:0'],
+  )
+  validateGeneratedFeeds([{ provider: { feedFile: 'amazon.json' }, feed: mergedAmazon.feeds[0] }])
+  strictAssert.equal(compareFeeds(baseAmazon, mergedAmazon.feeds[0]).added.some(model => model.id === 'nova-lite'), true)
+  const rerunMaterialized = materializeAmazonBedrockModels(mergedAmazon.feeds[0], cardFirstRecords)
+  const rerunMerged = mergeDistributions([rerunMaterialized], { records: cardFirstRecords, via: 'aws-bedrock', sourceUrl: BEDROCK_LIFECYCLE_URL })
+  strictAssert.equal(compareFeeds(mergedAmazon.feeds[0], rerunMerged.feeds[0]).changed, false)
+
+  strictAssert.throws(
+    () => materializeAmazonBedrockModels(baseAmazon, [
+      { bedrockId: 'amazon.nova-conflict-v1:0', status: 'legacy', legacy: '2026-05-01', eol: '2026-11-01', source: BEDROCK_LIFECYCLE_URL },
+      { bedrockId: 'amazon.nova-conflict-v1:1', status: 'legacy', legacy: '2026-05-01', eol: '2026-12-01', source: BEDROCK_LIFECYCLE_URL },
+    ]),
+    /conflicting lifecycle data/,
+  )
+  strictAssert.throws(
+    () => materializeAmazonBedrockModels(baseAmazon, [
+      { bedrockId: 'amazon.nova-card-conflict-v1:0', status: 'active', shutdown: '2027-01-01', date_precision: 'tentative', source: 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-a.html' },
+      { bedrockId: 'amazon.nova-card-conflict-v1:1', status: 'active', shutdown: '2027-02-01', date_precision: 'tentative', source: 'https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-b.html' },
+    ]),
+    /conflicting lifecycle data/,
+  )
 })
 
 fs.rmSync(outputDir, { recursive: true, force: true })
