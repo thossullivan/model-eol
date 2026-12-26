@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "anthropic",
-  "generated": "2026-12-01T14:30:16.337Z",
+  "generated": "2026-12-26T11:48:39.831Z",
   "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
   "policy": {
     "min_notice_days": 60,
@@ -350,7 +350,6 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2027-02-10",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         },
@@ -371,7 +370,6 @@
       "distributions": [
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2027-02-02",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         },
@@ -409,7 +407,10 @@
       ],
       "announced": "2026-11-23",
       "shutdown": "2027-01-22",
-      "replacement": "claude-opus-5-5"
+      "replacement_options": [
+        "claude-opus-5-6",
+        "claude-opus-5-5"
+      ]
     },
     {
       "id": "claude-haiku-4-5-20251001",
@@ -424,7 +425,6 @@
         },
         {
           "via": "azure-ai-foundry",
-          "shutdown": "2027-02-22",
           "status": "active",
           "source": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule"
         }
@@ -458,7 +458,7 @@
       ],
       "announced": "2026-09-30",
       "shutdown": "2026-11-30",
-      "replacement": "claude-sonnet-5-5"
+      "replacement": "claude-sonnet-5-6"
     },
     {
       "id": "claude-fable-5-1",
@@ -604,6 +604,36 @@
       ],
       "shutdown": "2027-11-09",
       "date_precision": "tentative"
+    },
+    {
+      "id": "claude-opus-5-6",
+      "shutdown": "2027-12-21",
+      "date_precision": "tentative",
+      "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2027-12-21",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html"
+        }
+      ]
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "shutdown": "2027-12-21",
+      "date_precision": "tentative",
+      "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2027-12-21",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-6.html"
+        }
+      ]
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "amazon",
-  "generated": "2026-08-18T12:06:03.442Z",
+  "generated": "2026-12-26T11:48:39.831Z",
   "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html",
   "models": [
     {
@@ -61,6 +61,126 @@
           "shutdown": "2026-09-14",
           "status": "legacy",
           "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html"
+        }
+      ]
+    },
+    {
+      "id": "nova-2-multimodal-embeddings",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2026-10-28",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-amazon-nova-multimodal-embeddings.html"
+        }
+      ]
+    },
+    {
+      "id": "nova-2-lite",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2026-12-02",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html"
+        }
+      ]
+    },
+    {
+      "id": "nova-2-5-sonic",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2027-10-05",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-5-sonic.html"
+        }
+      ]
+    },
+    {
+      "id": "nova-2-sonic",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2026-12-02",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-sonic.html"
+        }
+      ]
+    },
+    {
+      "id": "nova-lite",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2025-12-05",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html"
+        }
+      ]
+    },
+    {
+      "id": "nova-micro",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2025-12-05",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html"
+        }
+      ]
+    },
+    {
+      "id": "nova-pro",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2025-12-05",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html"
+        }
+      ]
+    },
+    {
+      "id": "titan-embed-text-v1",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2024-11-29",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-titan-embeddings-g1---text.html"
+        }
+      ]
+    },
+    {
+      "id": "titan-embed-image-v1",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2024-11-29",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-titan-multimodal-embeddings-g1.html"
+        }
+      ]
+    },
+    {
+      "id": "titan-embed-text-v2",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2025-04-30",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-titan-text-embeddings-v2.html"
         }
       ]
     }

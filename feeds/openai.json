@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "openai",
-  "generated": "2026-12-21T15:33:43.731Z",
+  "generated": "2026-12-26T11:48:39.831Z",
   "source": "https://developers.openai.com/api/docs/deprecations",
   "note": "Community-maintained seed dataset, compiled 2026-07-25 from the provider's deprecations page. Verify against the source before acting; this file demonstrates the format.",
   "models": [
@@ -2065,7 +2065,16 @@
       "id": "gpt-6.3-astra-healthcare"
     },
     {
-      "id": "gpt-6.3-astra"
+      "id": "gpt-6.3-astra",
+      "distributions": [
+        {
+          "via": "aws-bedrock",
+          "shutdown": "2027-12-11",
+          "date_precision": "tentative",
+          "status": "active",
+          "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html"
+        }
+      ]
     },
     {
       "id": "gpt-live-1.2"
