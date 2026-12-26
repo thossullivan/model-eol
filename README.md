@@ -112,7 +112,7 @@ and every GitHub Release attaches a SHA-256-verified feed snapshot
 (`model-eol-feeds-vX.Y.Z.tar.gz`, `model-eol-publication-vX.Y.Z.json`, and
 `model-eol-feeds-vX.Y.Z-SHA256SUMS.txt`) for offline downstream consumers.
 
-Feed coverage: <!-- feeds-status -->Amazon (4 entries), Anthropic (38 entries), Cohere (52 entries), Google (119 entries), Mistral (49 entries) and OpenAI (221 entries), generated from the providers' live deprecation pages plus the AWS Bedrock, Google Vertex AI, and Azure Foundry lifecycle pages, feed data generated 2026-12-21<!-- /feeds-status -->.
+Feed coverage: <!-- feeds-status -->Amazon (14 entries), Anthropic (40 entries), Cohere (52 entries), Google (119 entries), Mistral (75 entries) and OpenAI (221 entries), generated from the providers' live deprecation pages plus the AWS Bedrock, Google Vertex AI, and Azure Foundry lifecycle pages, feed data generated 2026-12-26<!-- /feeds-status -->.
 
 ## Commands
 

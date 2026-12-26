@@ -1,7 +1,7 @@
 {
   "spec": "model-eol/0.1",
   "publisher": "google",
-  "generated": "2026-12-21T15:33:42.340Z",
+  "generated": "2026-12-26T11:48:39.831Z",
   "source": "https://aistudio.google.com/docs/deprecations",
   "models": [
     {
@@ -908,7 +908,13 @@
     },
     {
       "id": "gemini-helium",
-      "source": "https://aistudio.google.com/docs/deprecations"
+      "source": "https://aistudio.google.com/docs/deprecations",
+      "distributions": [
+        {
+          "via": "vertex-ai",
+          "source": "https://docs.cloud.google.com/gemini/platform/models/model-versions"
+        }
+      ]
     },
     {
       "id": "gemini-live-1",
