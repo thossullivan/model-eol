@@ -33,6 +33,11 @@ assert(
   !refreshWorkflow.includes('git push --force origin'),
   'feed refresh workflow safely reuses an open refresh PR',
 )
+assert(
+  refreshWorkflow.includes("HAS_BOT_TOKEN: ${{ secrets.MODEL_EOL_BOT_TOKEN != '' }}") &&
+  refreshWorkflow.includes("git_push=(git -c http.https://github.com/.extraheader= -c credential.helper= -c 'credential.helper=!gh auth git-credential')"),
+  'feed refresh workflow pushes with the bot token when configured so reused PRs trigger CI',
+)
 
 const runGit = args => {
   const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' })

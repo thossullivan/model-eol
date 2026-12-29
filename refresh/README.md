@@ -514,7 +514,10 @@ feed cite the human page as `source`. The page has no announcement dates.
   emphasis markers and backslash escapes are removed from prose and cells; an
   unmatched `*` or `_` stays as text, and strikethrough stops the run.
 - The header must be exactly Model (or Agent), Release date, Shutdown date,
-  Recommended replacement. Any other layout stops the run, as do a row whose
+  Recommended replacement, or the non-model feature table header Feature or
+  field, Deprecation date, Removal date, Recommended replacement (which is
+  validated for row structure and cell syntax, then skipped). Any other layout
+  stops the run, as do a row whose
   cell count differs from the header, a model cell that is not exactly one
   code span (optionally inside a link, and optionally followed by an API
   version qualifier such as `` (`v1beta`) ``) or one bare ID that passes the
@@ -543,7 +546,11 @@ feed cite the human page as `source`. The page has no announcement dates.
   ID is removed from `replacement` and `replacement_options`. The page writes
   "`gemini-3.8-flash` (`gemini-3.7-flash` ... routes API requests to
   `gemini-3.8-flash`)". Only the exact ID is removed, so `gemini-a-002` stays a
-  replacement on the `gemini-a` row.
+  replacement on the `gemini-a` row. When a multi-paragraph replacement cell
+  starts with a standalone paragraph of replacement IDs (and no prose or self
+  ID), those IDs supply the replacement and the following paragraphs stay in
+  `replacement_note`, so code spans in migration bullets such as API parameter
+  names or HTTP status codes don't become replacement models.
 - Duplicate rows for one ID must agree on shutdown, precision, and replacement,
   or the run stops.
 - The models endpoint

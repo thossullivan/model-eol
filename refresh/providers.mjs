@@ -1253,6 +1253,18 @@ function googleDatePrecision(sectionText, shutdownText, id) {
 
 // The row's own ID in its replacement cell is routing prose, not a successor.
 function googleReplacementFields(html, id) {
+  const paragraphs = [...html.matchAll(/<p>([\s\S]*?)<\/p>/gi)].map(match => match[1])
+  if (paragraphs.length > 1) {
+    const leadCodes = codeText(paragraphs[0])
+    if (!leadCodes.includes(id)) {
+      const lead = extractReplacementFields(paragraphs[0])
+      const hasTarget = lead.replacement !== undefined || lead.replacement_options !== undefined
+      if (hasTarget && !lead.replacement_note && lead.replacement !== id && !(lead.replacement_options ?? []).includes(id)) {
+        const note = replacementNote(plainText(paragraphs.slice(1).join(' ')), [])
+        return note ? { ...lead, replacement_note: note } : lead
+      }
+    }
+  }
   const codes = codeText(html)
   if (codes.length && codes.every(code => code === id)) {
     const { replacement_note: note } = extractReplacementFields(html)
@@ -1270,11 +1282,15 @@ function googleReplacementFields(html, id) {
 export const rowLifecycleLabel = record => `${record.shutdown ?? 'no date'} (${record.date_precision ?? 'exact'})`
 
 const GOOGLE_TABLE_HEADER = ['Model', 'Release date', 'Shutdown date', 'Recommended replacement']
+const GOOGLE_FEATURE_TABLE_HEADER = ['Feature or field', 'Deprecation date', 'Removal date', 'Recommended replacement']
 
 const unescapeMarkdown = text => text.replace(/\\([!-/:-@[-`{-~])/g, '$1')
 const googleInlineText = markdownInlineText
 
 function googleCellHtml(markdown, where) {
+  if (markdown.includes('\n\n')) {
+    return markdown.split('\n\n').map(paragraph => `<p>${googleCellHtml(paragraph, where)}</p>`).join('')
+  }
   if (markdown.includes('{%')) throw new Error(`google deprecations table ${where} has a Markdoc tag in a cell: ${markdown}`)
   const unlinked = markdown.replace(/(?<!\\)\[((?:[^[\]`]|`[^`]*`)*)\]\([^()\s]*\)/g, '$1')
   const parts = []
@@ -1332,18 +1348,25 @@ export function googleMarkdocRows(lines, where) {
 function googleValidatedTable(header, body, where) {
   const labels = header.map(label => label.toLowerCase().replace(/\s+/g, ' '))
   const expected = GOOGLE_TABLE_HEADER.slice(1).map(label => label.toLowerCase())
-  if (labels.length !== GOOGLE_TABLE_HEADER.length || !['model', 'agent'].includes(labels[0]) || labels.slice(1).join('|') !== expected.join('|')) {
+  const isModelTable = labels.length === GOOGLE_TABLE_HEADER.length && ['model', 'agent'].includes(labels[0]) && labels.slice(1).join('|') === expected.join('|')
+  const isFeatureTable = labels.length === GOOGLE_FEATURE_TABLE_HEADER.length && labels.every((label, index) => label === GOOGLE_FEATURE_TABLE_HEADER[index].toLowerCase())
+  if (!isModelTable && !isFeatureTable) {
     throw new Error(`google deprecations table ${where} has an unrecognised header layout: ${header.join(' | ')}`)
   }
   if (!body.length) throw new Error(`google deprecations table ${where} has no rows`)
   for (const [index, row] of body.entries()) {
     if (row.length !== header.length) throw new Error(`google deprecations table ${where} row ${index + 1} has ${row.length} cells; the header has ${header.length}`)
-    if (!row[0]) throw new Error(`google deprecations table ${where} row ${index + 1} has an empty model cell`)
+    if (!row[0]) throw new Error(`google deprecations table ${where} row ${index + 1} has an empty ${isFeatureTable ? 'feature' : 'model'} cell`)
+    if (isFeatureTable) {
+      for (const text of row) googleCellHtml(text, where)
+      continue
+    }
     const bare = unescapeMarkdown(row[0])
     if (!GOOGLE_MODEL_CELL.test(row[0]) && !(MODEL_ID_PATTERN.test(bare) && !/[*_~]/.test(row[0].replace(/\\[!-/:-@[-`{-~]/g, '')) && googleInlineText(row[0]) === bare)) {
       throw new Error(`google deprecations table ${where} row ${index + 1} model cell is not one model ID: ${row[0]}`)
     }
   }
+  if (isFeatureTable) return ''
   // Agent tables share the model layout, so both use the labels the HTML table reader expects.
   const head = `<tr>${GOOGLE_TABLE_HEADER.map(label => `<th>${label}</th>`).join('')}</tr>`
   return `<table>${head}${body.map(row => `<tr>${row.map(text => `<td>${googleCellHtml(text, where)}</td>`).join('')}</tr>`).join('')}</table>`
@@ -1372,7 +1395,10 @@ function googleHtmlTableRows(fragment, where, { allowTd = true, firstRowHeader =
       const kind = cell[1].toLowerCase()
       if (requireTh && kind !== 'th') throw new Error(`google deprecations table ${where} has a non-header cell in its header row`)
       if (/\b(?:col|row)span\b/i.test(cell[2])) throw new Error(`google deprecations table ${where} uses colspan or rowspan`)
-      const text = cell[3].trim().split('\n').map(part => part.trim()).filter(Boolean).join(' ')
+      const text = cell[3].trim().replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/)
+        .map(paragraph => paragraph.split('\n').map(part => part.trim()).filter(Boolean).join(' '))
+        .filter(Boolean)
+        .join('\n\n')
       if (/<\/?[a-z]/i.test(text)) throw new Error(`google deprecations table ${where} has raw HTML in a cell: ${text}`)
       cells.push(text)
     }
@@ -1434,7 +1460,8 @@ export function googleMarkdownToHtml(markdown) {
     const htmlTableClose = /<\/table\s*>/i.test(trimmed)
     if (table) {
       if (trimmed === '{% /table %}') {
-        output.push(googleMarkdocTable(table, where))
+        const rendered = googleMarkdocTable(table, where)
+        if (rendered) output.push(rendered)
         table = undefined
       } else if (tableTag || htmlTableOpen || htmlTableClose) {
         throw new Error(`google deprecations table ${where} has a nested or malformed table tag: ${trimmed}`)
@@ -1449,7 +1476,8 @@ export function googleMarkdownToHtml(markdown) {
       }
       htmlTable.push(line)
       if (htmlTableClose) {
-        output.push(googleHtmlTable(htmlTable, where))
+        const rendered = googleHtmlTable(htmlTable, where)
+        if (rendered) output.push(rendered)
         htmlTable = undefined
       }
       continue
@@ -1464,7 +1492,8 @@ export function googleMarkdownToHtml(markdown) {
       }
       htmlTable = [trimmed]
       if (htmlTableClose) {
-        output.push(googleHtmlTable(htmlTable, where))
+        const rendered = googleHtmlTable(htmlTable, where)
+        if (rendered) output.push(rendered)
         htmlTable = undefined
       }
       continue
