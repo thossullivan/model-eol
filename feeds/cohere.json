@@ -223,9 +223,9 @@
     },
     {
       "id": "parse-v5.0",
+      "source": "https://docs.cohere.com/docs/deprecations",
       "announced": "2026-12-16",
       "shutdown": "2027-02-15",
-      "source": "https://docs.cohere.com/docs/deprecations",
       "replacement": "parse-v5.1"
     },
     {
