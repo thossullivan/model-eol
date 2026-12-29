@@ -5521,6 +5521,62 @@ reviewTest('Google Markdown: HTML tables with Markdown cells, {#id} anchors, th 
     strictAssert.throws(() => parseGoogleDeprecations(`# Gemini deprecations\n\n## Models {#models}\n\n${bad}\n`), /^Error: google deprecations /, label)
   }
 })
+reviewTest('Google Markdown: skips exact Feature or field deprecation tables while refusing malformed rows and look-alike headers', () => {
+  const modelTable = [
+    '## Managed agents {#managed-agents}',
+    '',
+    '### Deprecated agents {#managed-agents-deprecated-agents}',
+    '',
+    '<table><thead><tr><th>Agent</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead>',
+    '<tbody><tr><th>`deep-research-pro-preview-12-2025`</th><th>December 11, 2025</th><th>October 23, 2026</th><th>`deep-research-preview-04-2026`</th></tr></tbody></table>',
+  ].join('\n')
+  const featureTable = [
+    '### Deprecated features and fields {#managed-agents-deprecated-fields}',
+    '',
+    '<table><thead><tr><th>Feature or field</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead>',
+    '<tbody><tr><th>`Agent.base_environment` (`v1beta`)</th><th>December 22, 2026</th><th>January 15, 2027</th><th>`Agent.environment` for single-user stateful agents.</th></tr></tbody></table>',
+  ].join('\n')
+  const records = parseGoogleDeprecations(`# Gemini deprecations\n\n${modelTable}\n\n${featureTable}\n`)
+  strictAssert.deepEqual(records.map(record => record.id), ['deep-research-pro-preview-12-2025'])
+  strictAssert.throws(() => parseGoogleDeprecations(`# Gemini deprecations\n\n${featureTable}\n`), /no recognised model tables/, 'a feature table alone does not satisfy a model page')
+  for (const [label, bad] of [
+    ['wrong cell count in feature table', '<table><thead><tr><th>Feature or field</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead><tbody><tr><th>`Agent.base_environment`</th><th>December 22, 2026</th><th>January 15, 2027</th></tr></tbody></table>'],
+    ['empty feature cell', '<table><thead><tr><th>Feature or field</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead><tbody><tr><th></th><th>December 22, 2026</th><th>January 15, 2027</th><th>`Agent.environment`</th></tr></tbody></table>'],
+    ['empty feature table body', '<table><thead><tr><th>Feature or field</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead><tbody></tbody></table>'],
+    ['colspan in feature table', '<table><thead><tr><th>Feature or field</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead><tbody><tr><th colspan="2">`Agent.base_environment`</th><th>January 15, 2027</th><th>`Agent.environment`</th></tr></tbody></table>'],
+    ['unbalanced backtick in feature table', '<table><thead><tr><th>Feature or field</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead><tbody><tr><th>`Agent.base_environment</th><th>December 22, 2026</th><th>January 15, 2027</th><th>`Agent.environment`</th></tr></tbody></table>'],
+    ['strikethrough in feature table', '<table><thead><tr><th>Feature or field</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead><tbody><tr><th>`Agent.base_environment`</th><th>December 22, 2026</th><th>~~January 15, 2027~~</th><th>`Agent.environment`</th></tr></tbody></table>'],
+    ['model or feature look-alike header', '<table><thead><tr><th>Model or feature</th><th>Deprecation date</th><th>Removal date</th><th>Recommended replacement</th></tr></thead><tbody><tr><th>`gemini-a`</th><th>December 22, 2026</th><th>January 15, 2027</th><th>`gemini-b`</th></tr></tbody></table>'],
+    ['feature table with model date headers', '<table><thead><tr><th>Feature or field</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody><tr><th>`Agent.base_environment`</th><th>December 22, 2026</th><th>January 15, 2027</th><th>`Agent.environment`</th></tr></tbody></table>'],
+  ]) {
+    strictAssert.throws(() => parseGoogleDeprecations(`# Gemini deprecations\n\n${modelTable}\n\n${bad}\n`), /^Error: (?:google deprecations |struck-through text in Markdown is refused:)/, label)
+  }
+})
+reviewTest('Google Markdown: multi-paragraph replacement cell keeps code spans in migration notes out of replacement_options', () => {
+  const md = [
+    '# Gemini deprecations',
+    '',
+    '## Gemini 3 models {#gemini-3-models}',
+    '',
+    '<table><thead><tr><th>Model</th><th>Release date</th><th>Shutdown date</th><th>Recommended replacement</th></tr></thead><tbody>',
+    '<tr><td>`gemini-3.5-flash`</td><td>May 19, 2026</td><td>N/A</td><td>',
+    '',
+    '`gemini-3.6-flash`',
+    '',
+    '`gemini-3.5-flash` is deprecated and routes to `gemini-3.6-flash`. Breaking API changes:',
+    '',
+    '*   Requests ending with a `model` turn fail with HTTP `400`.',
+    '*   Ignores `temperature`, `top_p`, and `top_k`, and can emit `MALFORMED_FUNCTION_CALL`.',
+    '',
+    '</td></tr>',
+    '</tbody></table>',
+  ].join('\n')
+  const [record] = parseGoogleDeprecations(md)
+  strictAssert.equal(record.id, 'gemini-3.5-flash')
+  strictAssert.equal(record.replacement, 'gemini-3.6-flash')
+  strictAssert.equal(record.replacement_options, undefined)
+  strictAssert.match(record.replacement_note, /Breaking API changes:.*HTTP 400\..*top_p, and top_k.*MALFORMED_FUNCTION_CALL\./)
+})
 reviewTest('Google Markdown: offline runs read the Markdown fixture and cite the human page', () => {
   assert(findFixture(fixtures, 'google', 'deprecations').endsWith('google-deprecations.md'), 'Google fixture is the Markdown page')
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'model-eol-refresh-google-md-'))

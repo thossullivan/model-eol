@@ -242,3 +242,58 @@ and **Deprecated agents** sections.
   * October 23, 2026
   * `deep-research-preview-04-2026`
 {% /table %}
+
+### Deprecated features and fields {#managed-agents-deprecated-fields}
+
+<table>
+<thead>
+<tr>
+<th>
+
+Feature or field
+
+</th>
+<th>
+
+Deprecation date
+
+</th>
+<th>
+
+Removal date
+
+</th>
+<th>
+
+Recommended replacement
+
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>
+
+`Agent.base_environment` (`v1beta`)
+
+</th>
+<th>
+
+December 22, 2026
+
+</th>
+<th>
+
+January 15, 2027
+
+</th>
+<th>
+
+`Agent.environment` for single-user stateful agents, or
+[Agent templates](/docs/custom-agents#agent-templates) for multi-user or
+multi-tenant deployments.
+
+</th>
+</tr>
+</tbody>
+</table>

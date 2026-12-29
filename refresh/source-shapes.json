@@ -34,6 +34,7 @@
       "url": "https://aistudio.google.com/docs/deprecations.md",
       "tables": [
         "agent | release date | shutdown date | recommended replacement [4 cols]",
+        "feature or field | deprecation date | removal date | recommended replacement [4 cols]",
         "model | release date | shutdown date | recommended replacement [4 cols]"
       ]
     },

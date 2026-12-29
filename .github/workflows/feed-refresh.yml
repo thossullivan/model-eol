@@ -239,6 +239,7 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ secrets.MODEL_EOL_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_BOT_TOKEN: ${{ secrets.MODEL_EOL_BOT_TOKEN != '' }}
         run: |
           set -euo pipefail
           can_reuse() {
@@ -285,10 +286,14 @@ jobs:
           git checkout -b "$branch"
           git add feeds/ README.md
           git commit -m "Refresh feeds from live sources ($(date -u +%Y-%m-%d))"
+          git_push=(git)
+          if [ "$HAS_BOT_TOKEN" = true ]; then
+            git_push=(git -c http.https://github.com/.extraheader= -c credential.helper= -c 'credential.helper=!gh auth git-credential')
+          fi
           if [ "$reusing" = true ]; then
-            git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "$branch"
+            "${git_push[@]}" push --force-with-lease="refs/heads/$branch:$remote_sha" origin "$branch"
           else
-            git push origin "$branch"
+            "${git_push[@]}" push origin "$branch"
           fi
           {
             if [ "$reusing" = true ]; then
